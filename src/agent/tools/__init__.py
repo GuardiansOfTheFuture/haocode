@@ -1,15 +1,5 @@
-"""Tools module - register and export all tools."""
+"""Tools module - registry and tool implementations."""
 
-from langchain_core.tools import BaseTool
-from . import file_ops
+from .registry import ToolRegistry
 
-
-def get_all_tools(project_root: str) -> list[BaseTool]:
-    """
-    Get all available tools.
-
-    Each tool module exports tools via get_tools(project_root).
-    """
-    tools = []
-    tools.extend(file_ops.get_tools(project_root))
-    return tools
+__all__ = ["ToolRegistry"]

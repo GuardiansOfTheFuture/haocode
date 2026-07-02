@@ -25,6 +25,7 @@ def create_llm(config: AppConfig) -> BaseChatModel:
             base_url=config.mimo_base_url,
             temperature=config.temperature,
             streaming=True,
+            max_tokens=config.max_tokens,
         )
 
     if provider == "openai":

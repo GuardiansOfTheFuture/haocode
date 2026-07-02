@@ -58,15 +58,21 @@ async function sendMessage() {
   isRunning.value = true
   emit('status', 'thinking')
 
-  let currentDiff: ChatMsg | null = null
+  // Track original files for diff
+  const originalFiles: Record<string, string> = {}
 
+  // Create WebSocket connection
   const ws = new WebSocket(`ws://${window.location.host}/ws/chat`)
-  ws.onopen = () => ws.send(JSON.stringify({ message: text }))
+
+  ws.onopen = () => {
+    ws.send(JSON.stringify({ message: text }))
+  }
 
   ws.onmessage = (e) => {
     const data = JSON.parse(e.data)
 
-    if (data.type === 'status' && data.status === 'done') {
+    // Done
+    if (data.type === 'done') {
       isRunning.value = false
       emit('status', 'ready')
       ws.close()
@@ -74,11 +80,135 @@ async function sendMessage() {
       return
     }
 
+    // Streaming token
+    if (data.type === 'token') {
+      const last = messages.value[messages.value.length - 1]
+      if (last && last.role === 'assistant') {
+        last.content += data.content
+      } else {
+        messages.value.push({ role: 'assistant', content: data.content, time: now() })
+      }
+      scrollToBottom()
+      return
+    }
+
+    // Thinking
+    if (data.type === 'thinking') {
+      const last = messages.value[messages.value.length - 1]
+      if (last && last.role === 'assistant') {
+        last.thinking = (last.thinking || '') + data.content
+      }
+      return
+    }
+
+    // Tool start
+    if (data.type === 'tool_start') {
+      messages.value.push({
+        role: 'tool_call', content: '', name: data.name, args: data.args,
+        collapsed: data.name === 'read_file', time: now()
+      })
+      scrollToBottom()
+      return
+    }
+
+    // Tool end
+    if (data.type === 'tool_end') {
+      // Update the last tool_call message with result
+      const lastTool = [...messages.value].reverse().find(m => m.role === 'tool_call' && m.name === data.name)
+      if (lastTool) {
+        lastTool.result = data.result
+        lastTool.duration = data.duration
+      }
+
+      // Store original content for diff
+      if (data.name === 'read_file') {
+        const filePath = lastTool?.args?.path as string
+        if (filePath) {
+          originalFiles[filePath] = data.result
+        }
+      }
+
+      scrollToBottom()
+      return
+    }
+
+    // Diff
+    if (data.type === 'diff') {
+      messages.value.push({
+        role: 'diff', content: '', name: 'diff',
+        original: data.original, modified: data.modified,
+        filePath: data.file, collapsed: false, time: now()
+      })
+      scrollToBottom()
+      return
+    }
+
+    // Error
+    if (data.type === 'error') {
+      messages.value.push({
+        role: 'error', content: data.message, time: now()
+      })
+      scrollToBottom()
+      return
+    }
+  }
+
+  ws.onclose = () => {
+    setTimeout(() => {
+      if (isRunning.value) {
+        isRunning.value = false
+        emit('status', 'ready')
+      }
+    }, 1000)
+  }
+
+  ws.onmessage = (e) => {
+    const data = JSON.parse(e.data)
+
+    if (data.type === 'status' && data.status === 'done') {
+      // After AI finishes, create diffs for any modified files
+      for (const [path, original] of Object.entries(originalFiles)) {
+        if (original) {
+          // Read current file to get modified version
+          fetch(`/api/file?path=${encodeURIComponent(path)}`)
+            .then(r => r.json())
+            .then(fileData => {
+              if (fileData.content && fileData.content !== original) {
+                messages.value.push({
+                  role: 'diff', content: '', name: 'read_file',
+                  original: original, modified: fileData.content,
+                  filePath: path, collapsed: false, time: now()
+                })
+                scrollToBottom()
+              }
+            })
+        }
+      }
+      isRunning.value = false
+      emit('status', 'ready')
+      ws.close()
+      scrollToBottom()
+      return
+    }
+
+    // Streaming token
+    if (data.type === 'token') {
+      const last = messages.value[messages.value.length - 1]
+      if (last && last.role === 'assistant') {
+        last.content += data.content
+      } else {
+        messages.value.push({ role: 'assistant', content: data.content, time: now() })
+      }
+      scrollToBottom()
+      return
+    }
+
     if (data.type === 'tool_call') {
       if (data.name === 'read_file') {
+        // Read tool - collapsed by default
         messages.value.push({
           role: 'tool_call', content: '', name: 'read_file', args: data.args,
-          collapsed: false, time: now()
+          collapsed: true, time: now()
         })
       } else if (data.name === 'write_file') {
         messages.value.push({
@@ -90,25 +220,26 @@ async function sendMessage() {
 
     if (data.type === 'tool_result') {
       if (data.name === 'read_file') {
-        // Create diff entry
-        currentDiff = {
-          role: 'diff', content: '', name: 'read_file',
-          original: data.content, modified: data.content,
-          filePath: messages.value.find(m => m.role === 'tool_call' && m.name === 'read_file')?.args?.path as string || '',
-          collapsed: false, time: now()
+        // Store original content for later diff
+        const filePath = messages.value.find(m => m.role === 'tool_call' && m.name === 'read_file')?.args?.path as string
+        if (filePath) {
+          originalFiles[filePath] = data.content
         }
-        messages.value.push(currentDiff)
       }
-    }
-
-    if (data.type === 'assistant') {
-      messages.value.push({ role: 'assistant', content: data.content, time: now() })
     }
 
     scrollToBottom()
   }
 
-  ws.onclose = () => { isRunning.value = false; emit('status', 'ready') }
+  ws.onclose = () => {
+    // Fallback if status:done wasn't received
+    setTimeout(() => {
+      if (isRunning.value) {
+        isRunning.value = false
+        emit('status', 'ready')
+      }
+    }, 1000)
+  }
 }
 
 function now() {
@@ -190,43 +321,57 @@ function revertDiff(msg: ChatMsg) {
           <div style="max-width: 85%; background: #2d2d2d; color: #e0e0e0; padding: 8px 12px; border-radius: 12px 12px 12px 4px; font-size: 13px; line-height: 1.5; white-space: pre-wrap">{{ msg.content }}</div>
         </div>
 
-        <!-- Tool call -->
+        <!-- Tool call (collapsed by default for Read) -->
         <div v-else-if="msg.role === 'tool_call'" style="margin-left: 8px">
           <div @click="msg.collapsed = !msg.collapsed"
-            style="display: flex; align-items: center; gap: 6px; padding: 4px 8px; background: #252526; border-radius: 4px; cursor: pointer; font-size: 12px; border-left: 3px solid #f0ad4e">
-            <n-icon :size="12" color="#f0ad4e"><CreateOutline /></n-icon>
-            <span style="color: #f0ad4f">{{ msg.name === 'read_file' ? 'Read' : 'Edit' }}</span>
-            <span style="color: #888; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ msg.args?.path }}</span>
-            <n-icon :size="10" style="margin-left: auto; color: #666">
+            style="display: flex; align-items: center; gap: 6px; padding: 4px 8px; background: #252526; border-radius: 4px; cursor: pointer; font-size: 12px; border-left: 3px solid #586069"
+            :style="{ borderLeftColor: msg.name === 'read_file' ? '#586069' : '#f0ad4e' }">
+            <n-icon :size="12" :color="msg.name === 'read_file' ? '#8b949e' : '#f0ad4e'">
+              <DocumentTextOutline v-if="msg.name === 'read_file'" />
+              <CreateOutline v-else />
+            </n-icon>
+            <span :style="{ color: msg.name === 'read_file' ? '#8b949e' : '#f0ad4e' }">
+              {{ msg.name === 'read_file' ? 'Read' : 'Edit' }}
+            </span>
+            <span style="color: #666; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px">{{ msg.args?.path }}</span>
+            <n-icon :size="10" style="margin-left: auto; color: #555">
               <component :is="msg.collapsed ? ChevronDownOutline : ChevronUpOutline" />
             </n-icon>
           </div>
         </div>
 
-        <!-- Diff view (inline in chat) -->
-        <div v-else-if="msg.role === 'diff'" style="margin-left: 8px; border: 1px solid #2d2d2d; border-radius: 6px; overflow: hidden">
+        <!-- Code Diff (expanded by default, prominent) -->
+        <div v-else-if="msg.role === 'diff'" style="margin-left: 8px; border: 1px solid #2d2d2d; border-radius: 6px; overflow: hidden; border-left: 3px solid #007acc">
           <!-- Header -->
           <div @click="msg.collapsed = !msg.collapsed"
-            style="display: flex; align-items: center; gap: 6px; padding: 6px 10px; background: #252526; cursor: pointer; font-size: 12px; border-bottom: 1px solid #2d2d2d">
-            <n-icon :size="14" color="#c09553"><GitCompareOutline /></n-icon>
-            <span style="color: #fff; font-weight: 500">Code Diff</span>
-            <span style="color: #888; margin-left: 4px">{{ msg.filePath }}</span>
+            style="display: flex; align-items: center; gap: 6px; padding: 6px 10px; background: #1a1a2e; cursor: pointer; font-size: 12px; border-bottom: 1px solid #2d2d2d">
+            <n-icon :size="14" color="#3b82f6"><GitCompareOutline /></n-icon>
+            <span style="color: #fff; font-weight: 600">Code Diff</span>
+            <span style="color: #8b949e; margin-left: 4px; font-size: 11px">{{ msg.filePath }}</span>
             <n-icon :size="10" style="margin-left: auto; color: #666">
               <component :is="msg.collapsed ? ChevronDownOutline : ChevronUpOutline" />
             </n-icon>
           </div>
 
           <!-- Diff content -->
-          <div v-if="!msg.collapsed" style="height: 250px">
-            <DiffView :original="msg.original || ''" :modified="msg.modified || ''" />
+          <div v-if="!msg.collapsed" style="height: 300px">
+            <DiffView
+              :original="msg.original || ''"
+              :modified="msg.modified || ''"
+              @apply-all="applyDiff(msg)"
+              @revert-all="revertDiff(msg)"
+            />
           </div>
 
           <!-- Actions -->
-          <div v-if="!msg.collapsed" style="display: flex; gap: 6px; padding: 6px 10px; background: #252526; border-top: 1px solid #2d2d2d">
-            <n-button size="tiny" @click="revertDiff(msg)">Revert</n-button>
+          <div v-if="!msg.collapsed" style="display: flex; gap: 6px; padding: 6px 10px; background: #1a1a2e; border-top: 1px solid #2d2d2d">
+            <n-button size="tiny" @click="revertDiff(msg)">
+              <template #icon><n-icon><CloseOutline /></n-icon></template>
+              Revert All
+            </n-button>
             <n-button type="primary" size="tiny" @click="applyDiff(msg)">
               <template #icon><n-icon><CheckmarkOutline /></n-icon></template>
-              Apply
+              Apply All
             </n-button>
           </div>
         </div>

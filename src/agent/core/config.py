@@ -29,6 +29,7 @@ class AppConfig(BaseSettings):
     )
     max_tool_rounds: int = Field(default=20, description="Max tool call rounds")
     temperature: float = Field(default=0.0, description="Model temperature")
+    max_tokens: int = Field(default=4096, description="Max output tokens")
 
     # === Editor ===
     font_family: str = Field(default="Consolas", description="Editor font")

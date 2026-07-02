@@ -1,7 +1,10 @@
-"""FastAPI backend server for AI Coding Agent."""
+"""FastAPI backend server with ReAct Agent Engine."""
 
 import json
 import asyncio
+import logging
+import subprocess
+import platform
 from pathlib import Path
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
@@ -12,22 +15,55 @@ from pydantic import BaseModel
 from .core.config import AppConfig
 from .core.llm import create_llm
 from .core.graph import create_agent_graph
-from .core.runner import AgentRunner
-from .tools import get_all_tools
+from .core.agent_engine import AgentEngine, AgentCallback
+from .core.task_planner import TaskPlanner
+from .tools.registry import ToolRegistry
+
+# Setup logging
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    handlers=[
+        logging.FileHandler("agent.log", mode="a", encoding="utf-8"),
+        logging.StreamHandler(),
+    ],
+)
+logger = logging.getLogger(__name__)
+
+logger.info("=" * 60)
+logger.info("Starting AI Coding Agent Server")
+logger.info("=" * 60)
 
 # Initialize
 config = AppConfig()
 config.project_root = str(Path(config.project_root).resolve())
+logger.info(f"Config loaded: provider={config.default_provider}, model={config.default_model}")
+logger.info(f"Project root: {config.project_root}")
 
+# Create components
+logger.info("Creating LLM...")
 llm = create_llm(config)
-tools = get_all_tools(config.project_root)
+logger.info(f"LLM created: {type(llm).__name__}")
+
+logger.info("Creating ToolRegistry...")
+tool_registry = ToolRegistry(config.project_root)
+tools = tool_registry.get_tools()
+
+logger.info("Creating Agent Graph...")
 graph = create_agent_graph(llm, tools)
 compiled_graph = graph.compile()
-runner = AgentRunner(compiled_graph, config)
+logger.info("Agent Graph compiled")
+
+logger.info("Creating AgentEngine...")
+agent_engine = AgentEngine(compiled_graph, config)
+
+logger.info("Creating TaskPlanner...")
+task_planner = TaskPlanner(llm)
+
+logger.info("All components initialized successfully")
 
 # FastAPI app
 app = FastAPI(title="AI Coding Agent")
-
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -42,13 +78,18 @@ class ChatRequest(BaseModel):
     message: str
 
 
-class FileRequest(BaseModel):
-    path: str
-
-
 class FileWriteRequest(BaseModel):
     path: str
     content: str
+
+
+class RenameRequest(BaseModel):
+    old_path: str
+    new_path: str
+
+
+class TaskPlanRequest(BaseModel):
+    message: str
 
 
 # === API Routes ===
@@ -67,7 +108,7 @@ async def list_files(path: str = "."):
     full_path = Path(config.project_root) / path
     if not full_path.exists():
         return {"error": "Path not found"}
-    
+
     entries = []
     for item in sorted(full_path.iterdir()):
         if item.name.startswith("."):
@@ -86,7 +127,6 @@ async def read_file(path: str):
     full_path = Path(config.project_root) / path
     if not full_path.exists() or not full_path.is_file():
         return {"error": "File not found"}
-    
     try:
         content = full_path.read_text(encoding="utf-8", errors="replace")
         return {"path": path, "content": content}
@@ -103,11 +143,6 @@ async def write_file(req: FileWriteRequest):
         return {"success": True, "path": req.path}
     except Exception as e:
         return {"error": str(e)}
-
-
-class RenameRequest(BaseModel):
-    old_path: str
-    new_path: str
 
 
 @app.post("/api/rename")
@@ -135,104 +170,159 @@ async def delete_file(path: str):
         return {"error": str(e)}
 
 
-@app.post("/api/chat")
-async def chat(req: ChatRequest):
+@app.post("/api/task/plan")
+async def plan_task(req: TaskPlanRequest):
+    """任务规划 API"""
+    logger.info(f"[API] Task plan request: {req.message[:100]}...")
     try:
-        result = runner.invoke(req.message)
-        
-        messages = []
-        for msg in result["messages"]:
-            if hasattr(msg, "tool_calls") and msg.tool_calls:
-                for tc in msg.tool_calls:
-                    messages.append({
-                        "type": "tool_call",
-                        "name": tc["name"],
-                        "args": tc["args"],
-                    })
-            if hasattr(msg, "name") and msg.name:
-                messages.append({
-                    "type": "tool_result",
-                    "name": msg.name,
-                    "content": msg.content[:500],
-                })
-            if msg.content and msg.type == "ai":
-                messages.append({
-                    "type": "assistant",
-                    "content": msg.content,
-                })
-        
-        return {"messages": messages}
+        steps = await task_planner.decompose(req.message)
+        return {"steps": [s.to_dict() for s in steps]}
     except Exception as e:
+        logger.error(f"[API] Task plan error: {e}")
         return {"error": str(e)}
 
 
+# === WebSocket Chat ===
+
 @app.websocket("/ws/chat")
 async def websocket_chat(websocket: WebSocket):
+    """WebSocket Chat - ReAct Agent 流式交互"""
     await websocket.accept()
-    
+    logger.info("[WS] Chat client connected")
+
     try:
         while True:
             data = await websocket.receive_text()
             req = json.loads(data)
             message = req.get("message", "")
-            
+
             if not message:
                 continue
-            
-            # Send thinking status
-            await websocket.send_json({"type": "status", "status": "thinking"})
-            
-            try:
-                # Run agent in thread pool
-                loop = asyncio.get_event_loop()
-                result = await loop.run_in_executor(None, runner.invoke, message)
-                
-                # Send tool calls and results
-                for msg in result["messages"]:
-                    if hasattr(msg, "tool_calls") and msg.tool_calls:
-                        for tc in msg.tool_calls:
-                            await websocket.send_json({
-                                "type": "tool_call",
-                                "name": tc["name"],
-                                "args": tc["args"],
-                            })
-                    if hasattr(msg, "name") and msg.name:
-                        # Send full content for file reads, truncated for others
-                        content = msg.content
-                        if msg.name != "read_file":
-                            content = content[:500]
-                        await websocket.send_json({
-                            "type": "tool_result",
-                            "name": msg.name,
-                            "content": content,
-                        })
-                
-                # Send final response
-                last_msg = result["messages"][-1]
-                if last_msg.content:
+
+            logger.info(f"[WS] Received message: {message[:100]}...")
+
+            # 创建回调
+            class WebSocketCallback(AgentCallback):
+                async def on_token(self, token: str):
+                    await websocket.send_json({"type": "token", "content": token})
+
+                async def on_thinking(self, thought: str):
+                    await websocket.send_json({"type": "thinking", "content": thought})
+
+                async def on_tool_start(self, name: str, args: dict):
+                    await websocket.send_json({"type": "tool_start", "name": name, "args": args})
+
+                async def on_tool_end(self, name: str, result: str, duration: float):
                     await websocket.send_json({
-                        "type": "assistant",
-                        "content": last_msg.content,
+                        "type": "tool_end",
+                        "name": name,
+                        "result": result[:5000] if len(result) > 5000 else result,
+                        "duration": duration,
                     })
-                
-                await websocket.send_json({"type": "status", "status": "done"})
-                
+
+                async def on_diff(self, file: str, original: str, modified: str):
+                    await websocket.send_json({
+                        "type": "diff",
+                        "file": file,
+                        "original": original,
+                        "modified": modified,
+                    })
+
+                async def on_error(self, error: str):
+                    await websocket.send_json({"type": "error", "message": error})
+
+                async def on_done(self):
+                    await websocket.send_json({"type": "done"})
+
+            callback = WebSocketCallback()
+
+            # 运行 Agent
+            try:
+                await agent_engine.run(message, callback)
             except Exception as e:
-                await websocket.send_json({
-                    "type": "error",
-                    "content": str(e),
-                })
-                await websocket.send_json({"type": "status", "status": "done"})
-    
+                logger.error(f"[WS] Agent error: {e}", exc_info=True)
+                await websocket.send_json({"type": "error", "message": str(e)})
+                await websocket.send_json({"type": "done"})
+
     except WebSocketDisconnect:
-        pass
+        logger.info("[WS] Chat client disconnected")
+    except Exception as e:
+        logger.error(f"[WS] Chat error: {e}", exc_info=True)
+
+
+# === WebSocket Terminal ===
+
+@app.websocket("/ws/terminal")
+async def terminal_ws(websocket: WebSocket):
+    """WebSocket Terminal"""
+    await websocket.accept()
+    logger.info("[WS] Terminal client connected")
+
+    shell = "cmd.exe" if platform.system() == "Windows" else "bash"
+    process = None
+
+    try:
+        process = await asyncio.create_subprocess_shell(
+            shell,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            cwd=config.project_root,
+        )
+        logger.info(f"[WS] Terminal process started: {shell}")
+
+        async def read_output():
+            """从进程读取输出并发送到 WebSocket"""
+            while True:
+                if process.stdout is None:
+                    break
+                try:
+                    data = await process.stdout.read(1024)
+                    if not data:
+                        break
+                    await websocket.send_text(data.decode("utf-8", errors="replace"))
+                except Exception:
+                    break
+
+        async def read_input():
+            """从 WebSocket 读取输入并发送到进程"""
+            while True:
+                try:
+                    msg = await websocket.receive_text()
+                    if process.stdin is None:
+                        break
+                    process.stdin.write(msg.encode("utf-8"))
+                    await process.stdin.drain()
+                except Exception:
+                    break
+
+        await asyncio.gather(
+            read_output(),
+            read_input(),
+            return_exceptions=True,
+        )
+
+    except WebSocketDisconnect:
+        logger.info("[WS] Terminal client disconnected")
+    except Exception as e:
+        logger.error(f"[WS] Terminal error: {e}")
+        try:
+            await websocket.send_text(f"\r\nTerminal error: {e}\r\n")
+        except Exception:
+            pass
+    finally:
+        if process:
+            try:
+                process.terminate()
+            except Exception:
+                pass
 
 
 # Serve Vue frontend (production build)
 FRONTEND_DIR = Path(__file__).parent.parent.parent / "frontend" / "dist"
 if FRONTEND_DIR.exists():
     app.mount("/assets", StaticFiles(directory=FRONTEND_DIR / "assets"), name="assets")
-    
+
     @app.get("/{full_path:path}")
     async def serve_frontend(full_path: str):
         file_path = FRONTEND_DIR / full_path
