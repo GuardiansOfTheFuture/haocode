@@ -264,9 +264,9 @@ async def terminal_ws(websocket: WebSocket):
     try:
         process = await asyncio.create_subprocess_shell(
             shell,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
             cwd=config.project_root,
         )
         logger.info(f"[WS] Terminal process started: {shell}")
@@ -277,10 +277,12 @@ async def terminal_ws(websocket: WebSocket):
                 if process.stdout is None:
                     break
                 try:
-                    data = await process.stdout.read(1024)
+                    data = await asyncio.wait_for(process.stdout.read(1024), timeout=0.1)
                     if not data:
                         break
                     await websocket.send_text(data.decode("utf-8", errors="replace"))
+                except asyncio.TimeoutError:
+                    continue
                 except Exception:
                     break
 
@@ -314,6 +316,7 @@ async def terminal_ws(websocket: WebSocket):
         if process:
             try:
                 process.terminate()
+                await process.wait()
             except Exception:
                 pass
 

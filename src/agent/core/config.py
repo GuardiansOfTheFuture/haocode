@@ -24,10 +24,18 @@ class AppConfig(BaseSettings):
 
     # === Agent ===
     system_prompt: str = Field(
-        default="You are an expert coding assistant. You can read and write files to help users with their coding tasks.",
+        default="""You are a coding assistant.
+
+Rules:
+- When user asks to do something, first reply with ONE short sentence confirming what you will do.
+- Then use tools to execute the task.
+- After tools finish, reply with a brief summary of what was done.
+- Never repeat yourself.
+- For greetings, just reply with a short greeting. No tools.
+- Only use tools when user explicitly asks to read/write/modify files.""",
         description="System prompt",
     )
-    max_tool_rounds: int = Field(default=20, description="Max tool call rounds")
+    max_tool_rounds: int = Field(default=5, description="Max tool call rounds")
     temperature: float = Field(default=0.0, description="Model temperature")
     max_tokens: int = Field(default=4096, description="Max output tokens")
 

@@ -10,10 +10,6 @@ const emit = defineEmits<{
   'open-file': [path: string]
 }>()
 
-// Sidebar
-const showSidebar = ref(true)
-const sidebarTab = ref<'explorer' | 'search'>('explorer')
-
 // Tabs
 interface Tab { path: string; name: string; content: string; lang: string }
 const tabs = ref<Tab[]>([])
@@ -114,34 +110,6 @@ onUnmounted(() => editor?.dispose())
 
 <template>
   <div style="display: flex; height: 100%; overflow: hidden">
-    <!-- Activity Bar -->
-    <div style="width: 48px; background: #333; display: flex; flex-direction: column; align-items: center; padding-top: 8px; flex-shrink: 0">
-      <button @click="showSidebar = !showSidebar; sidebarTab = 'explorer'"
-        style="width: 48px; height: 48px; display: flex; align-items: center; justify-content: center; border: none; background: none; cursor: pointer; position: relative"
-        :style="{ color: showSidebar && sidebarTab === 'explorer' ? '#fff' : '#858585' }">
-        <div v-if="showSidebar && sidebarTab === 'explorer'" style="position: absolute; left: 0; top: 50%; transform: translateY(-50%); width: 2px; height: 24px; background: #fff"></div>
-        <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"/></svg>
-      </button>
-      <button @click="showSidebar = !showSidebar; sidebarTab = 'search'"
-        style="width: 48px; height: 48px; display: flex; align-items: center; justify-content: center; border: none; background: none; cursor: pointer; position: relative"
-        :style="{ color: showSidebar && sidebarTab === 'search' ? '#fff' : '#858585' }">
-        <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
-      </button>
-    </div>
-
-    <!-- Sidebar -->
-    <div v-if="showSidebar" style="width: 240px; background: #252526; border-right: 1px solid #2d2d2d; display: flex; flex-direction: column; flex-shrink: 0; overflow: hidden">
-      <div style="padding: 8px 16px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; color: #bbb">
-        {{ sidebarTab === 'explorer' ? 'Explorer' : 'Search' }}
-      </div>
-      <div style="flex: 1; overflow: hidden">
-        <FileExplorer v-if="sidebarTab === 'explorer'" @select="emit('open-file', $event)" />
-        <div v-else style="padding: 8px">
-          <input placeholder="Search files..." style="width: 100%; background: #3c3c3c; color: #fff; border: 1px solid #3c3c3c; border-radius: 4px; padding: 6px 8px; font-size: 13px; outline: none" />
-        </div>
-      </div>
-    </div>
-
     <!-- Editor Area -->
     <div style="flex: 1; display: flex; flex-direction: column; min-width: 0; overflow: hidden">
       <!-- Tabs -->

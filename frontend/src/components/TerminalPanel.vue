@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
@@ -17,6 +17,16 @@ const terminalContainer = ref<HTMLDivElement>()
 let terminal: Terminal | null = null
 let fitAddon: FitAddon | null = null
 let ws: WebSocket | null = null
+let initialized = false
+
+// Watch visibility changes
+watch(() => props.visible, (newVal) => {
+  if (newVal && !initialized) {
+    nextTick(() => initTerminal())
+  } else if (newVal && terminal) {
+    nextTick(() => fitAddon?.fit())
+  }
+})
 
 function initTerminal() {
   if (!terminalContainer.value || terminal) return
@@ -37,12 +47,15 @@ function initTerminal() {
       cyan: '#11a8cd',
       white: '#e5e5e5',
     },
-    fontSize: 13,
+    fontSize: 14,
     fontFamily: "'Consolas', 'Courier New', monospace",
     cursorBlink: true,
     cursorStyle: 'bar',
     scrollback: 1000,
+    rows: 15,
   })
+
+  initialized = true
 
   fitAddon = new FitAddon()
   terminal.loadAddon(fitAddon)
