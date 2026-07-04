@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, reactive } from 'vue'
+import { ref, computed, onMounted, reactive } from 'vue'
 
 const emit = defineEmits<{
   select: [path: string]
@@ -10,12 +10,12 @@ interface Entry {
   children?: Entry[]; loaded?: boolean; expanded?: boolean
 }
 
-const rootEntries = ref<Entry[]>([])
+const rootEntry = ref<Entry | null>(null)
 const selectedPath = ref('')
+const searchQuery = ref('')
 
 const ctxMenu = reactive({ show: false, x: 0, y: 0, entry: null as Entry | null })
 
-// Hidden directories
 const HIDDEN = new Set(['__pycache__', '.git', '.venv', 'node_modules', '.idea', '.vscode', 'egg-info'])
 
 async function loadDir(path: string = '.'): Promise<Entry[]> {
@@ -24,6 +24,19 @@ async function loadDir(path: string = '.'): Promise<Entry[]> {
   return (data.entries || [])
     .filter((e: Entry) => !HIDDEN.has(e.name) && !e.name.endsWith('.egg-info'))
     .map((e: Entry) => ({ ...e, children: e.is_dir ? [] : undefined, loaded: false, expanded: false }))
+}
+
+async function initTree() {
+  const entries = await loadDir('.')
+  rootEntry.value = {
+    name: 'ai-coding-agent',
+    path: '.',
+    is_dir: true,
+    size: 0,
+    children: entries,
+    loaded: true,
+    expanded: true,
+  }
 }
 
 async function toggleDir(entry: Entry) {
@@ -59,6 +72,24 @@ function onContextMenu(e: MouseEvent, entry: Entry) {
 
 function closeCtx() { ctxMenu.show = false }
 
+function collapseAll() {
+  function collapse(entries: Entry[]) {
+    for (const e of entries) {
+      if (e.is_dir) { e.expanded = false; if (e.children) collapse(e.children) }
+    }
+  }
+  if (rootEntry.value?.children) {
+    collapse(rootEntry.value.children)
+    rootEntry.value.expanded = true // keep root open
+  }
+}
+
+async function refresh() {
+  await initTree()
+  selectedPath.value = ''
+  searchQuery.value = ''
+}
+
 async function ctxAction(action: string) {
   const entry = ctxMenu.entry
   if (!entry) return
@@ -72,239 +103,245 @@ async function ctxAction(action: string) {
     const dir = entry.is_dir ? entry.path : entry.path.split('/').slice(0, -1).join('/')
     const filePath = dir === '.' ? name : `${dir}/${name}`
     await fetch('/api/file', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: filePath, content: '' }) })
-    rootEntries.value = await loadDir('.')
+    await initTree()
   } else if (action === 'new-folder') {
     const name = prompt('New folder name:')
     if (!name) return
     const dir = entry.is_dir ? entry.path : entry.path.split('/').slice(0, -1).join('/')
     const folderPath = dir === '.' ? name : `${dir}/${name}`
     await fetch('/api/file', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: `${folderPath}/.keep`, content: '' }) })
-    rootEntries.value = await loadDir('.')
+    await initTree()
   } else if (action === 'delete') {
     if (!confirm(`Delete "${entry.name}"?`)) return
     await fetch(`/api/file?path=${encodeURIComponent(entry.path)}`, { method: 'DELETE' })
-    rootEntries.value = await loadDir('.')
+    await initTree()
   } else if (action === 'rename') {
     const newName = prompt('Rename to:', entry.name)
     if (!newName || newName === entry.name) return
     const dir = entry.path.split('/').slice(0, -1).join('/')
     const newPath = dir === '.' ? newName : `${dir}/${newName}`
     await fetch('/api/rename', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ old_path: entry.path, new_path: newPath }) })
-    rootEntries.value = await loadDir('.')
+    await initTree()
   }
 }
 
-function getIconInfo(name: string, isDir: boolean): { color: string; svg: string } {
-  if (isDir) return { color: '#D4A76A', svg: 'folder' }
+// --- Icon helpers ---
+function getIconColor(name: string, isDir: boolean): string {
+  if (isDir) return '#C08B30'
   const ext = name.split('.').pop()?.toLowerCase() || ''
-
-  // Python
-  if (ext === 'py') return { color: '#3572A5', svg: 'python' }
-  // JavaScript
-  if (ext === 'js' || ext === 'jsx') return { color: '#f7df1e', svg: 'js' }
-  // TypeScript
-  if (ext === 'ts' || ext === 'tsx') return { color: '#3178c6', svg: 'ts' }
-  // JSON
-  if (ext === 'json') return { color: '#f5a623', svg: 'json' }
-  // Markdown
-  if (ext === 'md') return { color: '#083fa1', svg: 'markdown' }
-  // HTML
-  if (ext === 'html' || ext === 'htm') return { color: '#e34c26', svg: 'html' }
-  // CSS
-  if (ext === 'css' || ext === 'scss') return { color: '#563d7c', svg: 'css' }
-  // Vue
-  if (ext === 'vue') return { color: '#42b883', svg: 'vue' }
-  // Images
-  if (['png', 'jpg', 'jpeg', 'gif', 'svg', 'ico', 'webp'].includes(ext)) return { color: '#a074c4', svg: 'image' }
-  // Config
-  if (['toml', 'yaml', 'yml', 'ini', 'cfg', 'env'].includes(ext)) return { color: '#6d8086', svg: 'config' }
-  // Log
-  if (ext === 'log') return { color: '#e88b8b', svg: 'log' }
-  // Text
-  if (['txt', 'md'].includes(ext)) return { color: '#6d8086', svg: 'text' }
-  // SQL
-  if (ext === 'sql') return { color: '#e38c00', svg: 'db' }
-  // Rust
-  if (ext === 'rs') return { color: '#dea584', svg: 'code' }
-  // Go
-  if (ext === 'go') return { color: '#00ADD8', svg: 'code' }
-  // Default
-  return { color: '#6d8086', svg: 'file' }
+  const map: Record<string, string> = {
+    py: '#3572A5', js: '#F7DF1E', jsx: '#F7DF1E',
+    ts: '#3178C6', tsx: '#3178C6',
+    json: '#F5A623', md: '#083FA1',
+    html: '#E34C26', htm: '#E34C26',
+    css: '#563D7C', scss: '#563D7C',
+    vue: '#42B883',
+    toml: '#6D8086', yaml: '#6D8086', yml: '#6D8086',
+    ini: '#6D8086', cfg: '#6D8086', env: '#6D8086',
+    log: '#E88B8B', txt: '#6D8086',
+    sql: '#E38C00', rs: '#DEA584', go: '#00ADD8',
+    png: '#A074C4', jpg: '#A074C4', jpeg: '#A074C4',
+    gif: '#A074C4', svg: '#A074C4', ico: '#A074C4', webp: '#A074C4',
+  }
+  return map[ext] || '#6D8086'
 }
 
+function getIconType(name: string, isDir: boolean): string {
+  if (isDir) return 'folder'
+  const ext = name.split('.').pop()?.toLowerCase() || ''
+  const map: Record<string, string> = {
+    py: 'python', js: 'js', jsx: 'js', ts: 'ts', tsx: 'ts',
+    json: 'json', md: 'markdown', html: 'html', htm: 'html',
+    css: 'css', scss: 'css', vue: 'vue',
+    toml: 'config', yaml: 'config', yml: 'config', ini: 'config', cfg: 'config', env: 'config',
+    log: 'log', txt: 'text', sql: 'db',
+    rs: 'code', go: 'code',
+    png: 'image', jpg: 'image', jpeg: 'image', gif: 'image', svg: 'image', ico: 'image', webp: 'image',
+  }
+  return map[ext] || 'file'
+}
+
+// Search filter
+function matchesSearch(entry: Entry): boolean {
+  if (!searchQuery.value) return true
+  const q = searchQuery.value.toLowerCase()
+  if (entry.name.toLowerCase().includes(q)) return true
+  if (entry.is_dir && entry.children) {
+    return entry.children.some(c => matchesSearch(c))
+  }
+  return false
+}
+
+const filteredRootChildren = computed(() => {
+  if (!rootEntry.value?.children) return []
+  if (!searchQuery.value) return rootEntry.value.children
+  return rootEntry.value.children.filter(c => matchesSearch(c))
+})
+
 onMounted(async () => {
-  rootEntries.value = await loadDir('.')
+  await initTree()
   document.addEventListener('click', closeCtx)
 })
 </script>
 
 <template>
   <div class="file-explorer">
-    <!-- Recursive tree renderer -->
-    <template v-for="entry in rootEntries" :key="entry.path">
+    <!-- Toolbar -->
+    <div class="explorer-toolbar">
+      <div class="search-wrap">
+        <svg class="search-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/>
+        </svg>
+        <input v-model="searchQuery" class="search-input" placeholder="Filter files..." type="text" />
+      </div>
+      <div class="toolbar-actions">
+        <button class="toolbar-btn" @click="collapseAll" title="Collapse all folders">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 14h16M4 10h16"/>
+          </svg>
+        </button>
+        <button class="toolbar-btn" @click="refresh" title="Refresh file tree">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M1 4v6h6"/><path d="M23 20v-6h-6"/><path d="M20.49 9A9 9 0 005.64 5.64L1 10m22 4l-4.64 4.36A9 9 0 013.51 15"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- File tree -->
+    <div class="file-tree" v-if="rootEntry">
+      <!-- Root node -->
       <div
-        @click="handleClick(entry)"
-        @contextmenu="onContextMenu($event, entry)"
-        class="file-entry"
-        :class="{ selected: selectedPath === entry.path }"
-        style="padding-left: 8px"
+        @click="handleClick(rootEntry)"
+        @contextmenu="onContextMenu($event, rootEntry)"
+        class="file-entry root-entry"
+        :class="{ selected: selectedPath === rootEntry.path }"
       >
         <div class="icon-sm">
-          <svg v-if="entry.is_dir" class="arrow" :class="{ open: entry.expanded }"
-            fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <svg class="arrow" :class="{ open: rootEntry.expanded }" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/>
           </svg>
         </div>
         <div class="icon">
-          <!-- Folder -->
-          <svg v-if="entry.is_dir" style="color: #D4A76A" fill="currentColor" viewBox="0 0 24 24">
+          <svg style="color: #C08B30" fill="currentColor" viewBox="0 0 24 24">
             <path d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/>
           </svg>
-          <!-- Python -->
-          <svg v-else-if="getIconInfo(entry.name, false).svg === 'python'" :style="{ color: '#3572A5' }" viewBox="0 0 24 24" fill="currentColor">
-            <path d="M12 2C6.48 2 6 4.02 6 5.68v2.56C6 9.8 7.64 10 8 10h1.5c.82 0 1.5-.68 1.5-1.5V5.5c0-.28.22-.5.5-.5h3c.28 0 .5.22.5.5v6c0 .83-.67 1.5-1.5 1.5H11c-.83 0-1.5.67-1.5 1.5v2.5c0 .83.67 1.5 1.5 1.5h1.5c.83 0 1.5-.67 1.5-1.5v-.5c0-.28.22-.5.5-.5h3c.28 0 .5.22.5.5v2c0 1.66-1.34 3-3 3h-1c-1.66 0-3-1.34-3-3v-2.5c0-.83.67-1.5 1.5-1.5H13c.83 0 1.5-.67 1.5-1.5V10c0-1.66-1.34-3-3-3H8.5C7.12 7 6 5.88 6 4.5V4c0-.55.45-1 1-1h5c.55 0 1 .45 1 1s-.45 1-1 1H6"/>
-          </svg>
-          <!-- JS -->
-          <svg v-else-if="getIconInfo(entry.name, false).svg === 'js'" style="color: #f7df1e" viewBox="0 0 24 24" fill="currentColor">
-            <rect x="2" y="2" width="20" height="20" rx="3" fill="#f7df1e"/><text x="12" y="17" text-anchor="middle" font-size="12" font-weight="bold" fill="#000">JS</text>
-          </svg>
-          <!-- TS -->
-          <svg v-else-if="getIconInfo(entry.name, false).svg === 'ts'" style="color: #3178c6" viewBox="0 0 24 24" fill="currentColor">
-            <rect x="2" y="2" width="20" height="20" rx="3" fill="#3178c6"/><text x="12" y="17" text-anchor="middle" font-size="12" font-weight="bold" fill="#fff">TS</text>
-          </svg>
-          <!-- JSON -->
-          <svg v-else-if="getIconInfo(entry.name, false).svg === 'json'" style="color: #f5a623" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M8 3H5a2 2 0 00-2 2v3m18 0V5a2 2 0 00-2-2h-3M3 16v3a2 2 0 002 2h3m10-5h3a2 2 0 012 2v3"/><text x="12" y="15" text-anchor="middle" font-size="8" fill="currentColor" stroke="none">{}</text>
-          </svg>
-          <!-- Markdown -->
-          <svg v-else-if="getIconInfo(entry.name, false).svg === 'markdown'" style="color: #083fa1" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-            <rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 15V9l3 4 3-4v6M17 9v6" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-          <!-- HTML -->
-          <svg v-else-if="getIconInfo(entry.name, false).svg === 'html'" style="color: #e34c26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M16 18l6-6-6-6M8 6l-6 6 6 6"/>
-          </svg>
-          <!-- CSS -->
-          <svg v-else-if="getIconInfo(entry.name, false).svg === 'css'" style="color: #563d7c" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="12" cy="12" r="9"/><path d="M12 3v9l4 4"/>
-          </svg>
-          <!-- Vue -->
-          <svg v-else-if="getIconInfo(entry.name, false).svg === 'vue'" style="color: #42b883" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-            <path d="M2 3h4l6 10.5L18 3h4L12 21z"/><path d="M6.5 3L12 12 17.5 3"/>
-          </svg>
-          <!-- Image -->
-          <svg v-else-if="getIconInfo(entry.name, false).svg === 'image'" style="color: #a074c4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-            <rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/>
-          </svg>
-          <!-- Config -->
-          <svg v-else-if="getIconInfo(entry.name, false).svg === 'config'" style="color: #6d8086" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-            <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83 0 2 2 0 010-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 010-2.83 2 2 0 012.83 0l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 0 2 2 0 010 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/>
-          </svg>
-          <!-- Log -->
-          <svg v-else-if="getIconInfo(entry.name, false).svg === 'log'" style="color: #e88b8b" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-            <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/>
-          </svg>
-          <!-- DB -->
-          <svg v-else-if="getIconInfo(entry.name, false).svg === 'db'" style="color: #e38c00" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-            <ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/>
-          </svg>
-          <!-- Default file -->
-          <svg v-else style="color: #6d8086" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-            <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6"/>
-          </svg>
         </div>
-        <span class="name">{{ entry.name }}</span>
+        <span class="name root-name">{{ rootEntry.name }}</span>
       </div>
 
-      <!-- Level 1 children -->
-      <template v-if="entry.is_dir && entry.expanded">
-        <div
-          v-for="child in entry.children" :key="child.path"
-          @click="handleClick(child)"
-          @contextmenu="onContextMenu($event, child)"
-          class="file-entry" :class="{ selected: selectedPath === child.path }"
-          style="padding-left: 24px"
-        >
-          <div class="icon-sm">
-            <svg v-if="child.is_dir" class="arrow" :class="{ open: child.expanded }"
-              fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/>
-            </svg>
-          </div>
-          <div class="icon">
-            <svg v-if="child.is_dir" style="color: #D4A76A" fill="currentColor" viewBox="0 0 24 24">
-              <path d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/>
-            </svg>
-            <svg v-else-if="getIconInfo(child.name, false).svg === 'python'" style="color: #3572A5" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M12 2C6.48 2 6 4.02 6 5.68v2.56C6 9.8 7.64 10 8 10h1.5c.82 0 1.5-.68 1.5-1.5V5.5c0-.28.22-.5.5-.5h3c.28 0 .5.22.5.5v6c0 .83-.67 1.5-1.5 1.5H11c-.83 0-1.5.67-1.5 1.5v2.5c0 .83.67 1.5 1.5 1.5h1.5c.83 0 1.5-.67 1.5-1.5v-.5c0-.28.22-.5.5-.5h3c.28 0 .5.22.5.5v2c0 1.66-1.34 3-3 3h-1c-1.66 0-3-1.34-3-3v-2.5c0-.83.67-1.5 1.5-1.5H13c.83 0 1.5-.67 1.5-1.5V10c0-1.66-1.34-3-3-3H8.5C7.12 7 6 5.88 6 4.5V4c0-.55.45-1 1-1h5c.55 0 1 .45 1 1s-.45 1-1 1H6"/>
-            </svg>
-            <svg v-else-if="getIconInfo(child.name, false).svg === 'js'" style="color: #f7df1e" viewBox="0 0 24 24" fill="currentColor">
-              <rect x="2" y="2" width="20" height="20" rx="3" fill="#f7df1e"/><text x="12" y="17" text-anchor="middle" font-size="12" font-weight="bold" fill="#000">JS</text>
-            </svg>
-            <svg v-else-if="getIconInfo(child.name, false).svg === 'ts'" style="color: #3178c6" viewBox="0 0 24 24" fill="currentColor">
-              <rect x="2" y="2" width="20" height="20" rx="3" fill="#3178c6"/><text x="12" y="17" text-anchor="middle" font-size="12" font-weight="bold" fill="#fff">TS</text>
-            </svg>
-            <svg v-else style="color: #6d8086" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-              <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6"/>
-            </svg>
-          </div>
-          <span class="name">{{ child.name }}</span>
-        </div>
-
-        <!-- Level 2 children -->
-        <template v-if="child.is_dir && child.expanded">
+      <!-- Children (rendered recursively) -->
+      <template v-if="rootEntry.expanded && rootEntry.children">
+        <template v-for="entry in filteredRootChildren" :key="entry.path">
+          <!-- Level 0 -->
           <div
-            v-for="sub in child.children" :key="sub.path"
-            @click="handleClick(sub)"
-            @contextmenu="onContextMenu($event, sub)"
-            class="file-entry" :class="{ selected: selectedPath === sub.path }"
-            style="padding-left: 40px"
+            @click="handleClick(entry)"
+            @contextmenu="onContextMenu($event, entry)"
+            class="file-entry"
+            :class="{ selected: selectedPath === entry.path }"
+            style="padding-left: 20px"
           >
             <div class="icon-sm">
-              <svg v-if="sub.is_dir" class="arrow" :class="{ open: sub.expanded }"
-                fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <svg v-if="entry.is_dir" class="arrow" :class="{ open: entry.expanded }" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/>
               </svg>
             </div>
             <div class="icon">
-              <svg v-if="sub.is_dir" :style="{ color: '#D4A76A' }" fill="currentColor" viewBox="0 0 24 24">
-                <path d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/>
-              </svg>
-              <svg v-else :style="{ color: getIcon(sub.name, false) }" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"/>
+              <svg :style="{ color: getIconColor(entry.name, entry.is_dir) }" fill="currentColor" viewBox="0 0 24 24">
+                <path v-if="entry.is_dir" d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/>
+                <template v-else>
+                  <rect v-if="getIconType(entry.name, false) === 'js' || getIconType(entry.name, false) === 'ts'" x="2" y="2" width="20" height="20" rx="3" :fill="getIconColor(entry.name, false)"/>
+                  <text v-if="getIconType(entry.name, false) === 'js'" x="12" y="17" text-anchor="middle" font-size="12" font-weight="bold" fill="#000">JS</text>
+                  <text v-else-if="getIconType(entry.name, false) === 'ts'" x="12" y="17" text-anchor="middle" font-size="12" font-weight="bold" fill="#fff">TS</text>
+                  <path v-else d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/>
+                  <path v-if="getIconType(entry.name, false) === 'file'" d="M14 2v6h6" fill="none" stroke="currentColor" stroke-width="1.5"/>
+                </template>
               </svg>
             </div>
-            <span class="name">{{ sub.name }}</span>
+            <span class="name">{{ entry.name }}</span>
           </div>
 
-          <!-- Level 3 children -->
-          <template v-if="sub.is_dir && sub.expanded">
-            <div
-              v-for="deep in sub.children" :key="deep.path"
-              @click="handleClick(deep)"
-              class="file-entry" :class="{ selected: selectedPath === deep.path }"
-              style="padding-left: 56px"
-            >
-              <div class="icon-sm">
-                <svg v-if="deep.is_dir" class="arrow" :class="{ open: deep.expanded }"
-                  fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/>
-                </svg>
+          <!-- Level 1 children -->
+          <template v-if="entry.is_dir && entry.expanded && entry.children">
+            <template v-for="child in entry.children" :key="child.path">
+              <div
+                @click="handleClick(child)"
+                @contextmenu="onContextMenu($event, child)"
+                class="file-entry" :class="{ selected: selectedPath === child.path }"
+                style="padding-left: 36px"
+              >
+                <div class="icon-sm">
+                  <svg v-if="child.is_dir" class="arrow" :class="{ open: child.expanded }" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/>
+                  </svg>
+                </div>
+                <div class="icon">
+                  <svg :style="{ color: getIconColor(child.name, child.is_dir) }" fill="currentColor" viewBox="0 0 24 24">
+                    <path v-if="child.is_dir" d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/>
+                    <template v-else>
+                      <rect v-if="getIconType(child.name, false) === 'js' || getIconType(child.name, false) === 'ts'" x="2" y="2" width="20" height="20" rx="3" :fill="getIconColor(child.name, false)"/>
+                      <text v-if="getIconType(child.name, false) === 'js'" x="12" y="17" text-anchor="middle" font-size="12" font-weight="bold" fill="#000">JS</text>
+                      <text v-else-if="getIconType(child.name, false) === 'ts'" x="12" y="17" text-anchor="middle" font-size="12" font-weight="bold" fill="#fff">TS</text>
+                      <path v-else d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/>
+                      <path v-if="getIconType(child.name, false) === 'file'" d="M14 2v6h6" fill="none" stroke="currentColor" stroke-width="1.5"/>
+                    </template>
+                  </svg>
+                </div>
+                <span class="name">{{ child.name }}</span>
               </div>
-              <div class="icon">
-                <svg v-if="deep.is_dir" :style="{ color: '#D4A76A' }" fill="currentColor" viewBox="0 0 24 24">
-                  <path d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/>
-                </svg>
-                <svg v-else :style="{ color: getIcon(deep.name, false) }" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"/>
-                </svg>
-              </div>
-              <span class="name">{{ deep.name }}</span>
-            </div>
+
+              <!-- Level 2 children -->
+              <template v-if="child.is_dir && child.expanded && child.children">
+                <template v-for="sub in child.children" :key="sub.path">
+                  <div
+                    @click="handleClick(sub)"
+                    @contextmenu="onContextMenu($event, sub)"
+                    class="file-entry" :class="{ selected: selectedPath === sub.path }"
+                    style="padding-left: 52px"
+                  >
+                    <div class="icon-sm">
+                      <svg v-if="sub.is_dir" class="arrow" :class="{ open: sub.expanded }" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/>
+                      </svg>
+                    </div>
+                    <div class="icon">
+                      <svg :style="{ color: getIconColor(sub.name, sub.is_dir) }" fill="currentColor" viewBox="0 0 24 24">
+                        <path v-if="sub.is_dir" d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/>
+                        <path v-else d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/>
+                      </svg>
+                    </div>
+                    <span class="name">{{ sub.name }}</span>
+                  </div>
+
+                  <!-- Level 3 children -->
+                  <template v-if="sub.is_dir && sub.expanded && sub.children">
+                    <div
+                      v-for="deep in sub.children" :key="deep.path"
+                      @click="handleClick(deep)"
+                      class="file-entry" :class="{ selected: selectedPath === deep.path }"
+                      style="padding-left: 68px"
+                    >
+                      <div class="icon-sm">
+                        <svg v-if="deep.is_dir" class="arrow" :class="{ open: deep.expanded }" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                          <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/>
+                        </svg>
+                      </div>
+                      <div class="icon">
+                        <svg :style="{ color: getIconColor(deep.name, deep.is_dir) }" fill="currentColor" viewBox="0 0 24 24">
+                          <path v-if="deep.is_dir" d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/>
+                          <path v-else d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/>
+                        </svg>
+                      </div>
+                      <span class="name">{{ deep.name }}</span>
+                    </div>
+                  </template>
+                </template>
+              </template>
+            </template>
           </template>
         </template>
       </template>
-    </template>
+    </div>
 
     <!-- Context Menu -->
     <Teleport to="body">
@@ -324,9 +361,81 @@ onMounted(async () => {
 <style scoped>
 .file-explorer {
   flex: 1;
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   font-size: 13px;
   font-family: 'IBM Plex Sans', sans-serif;
+}
+
+/* Toolbar */
+.explorer-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-bottom: 1px solid #E8ECF0;
+  flex-shrink: 0;
+}
+
+.search-wrap {
+  flex: 1;
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.search-icon {
+  position: absolute;
+  left: 8px;
+  color: #9BA3B5;
+  pointer-events: none;
+}
+
+.search-input {
+  width: 100%;
+  padding: 5px 8px 5px 26px;
+  background: #F4F6FA;
+  border: 1px solid #E8ECF0;
+  border-radius: 6px;
+  font-size: 11px;
+  color: #2E3440;
+  outline: none;
+  transition: border-color 0.15s;
+  font-family: inherit;
+}
+
+.search-input:focus { border-color: #94BDDb; }
+.search-input::placeholder { color: #C4CAD4; }
+
+.toolbar-actions {
+  display: flex;
+  gap: 2px;
+}
+
+.toolbar-btn {
+  width: 26px;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: none;
+  color: #9BA3B5;
+  cursor: pointer;
+  border-radius: 6px;
+  transition: all 0.15s;
+}
+
+.toolbar-btn:hover {
+  background: rgba(148, 189, 219, 0.15);
+  color: #2E3440;
+}
+
+/* Tree */
+.file-tree {
+  flex: 1;
+  overflow-y: auto;
   padding: 4px 0;
 }
 
@@ -342,22 +451,25 @@ onMounted(async () => {
   margin: 0 4px;
 }
 
-.file-entry:hover {
-  background: rgba(148, 189, 219, 0.1);
+.file-entry:hover { background: rgba(148, 189, 219, 0.1); }
+.file-entry.selected { background: rgba(148, 189, 219, 0.18); }
+
+.root-entry {
+  font-weight: 600;
+  padding: 4px 8px;
 }
 
-.file-entry.selected {
-  background: rgba(148, 189, 219, 0.18);
-}
+.root-name { font-size: 12px; letter-spacing: 0.2px; }
 
 .icon-sm { width: 16px; height: 16px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .icon { width: 16px; height: 16px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
 
-.arrow { width: 12px; height: 12px; color: #9BA3B5; transition: transform 0.15s; }
+.arrow { width: 12px; height: 12px; color: #6D7588; transition: transform 0.15s; }
 .arrow.open { transform: rotate(90deg); }
 
 .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* Context Menu */
 .ctx-menu {
   position: fixed;
   background: #FFFFFF;

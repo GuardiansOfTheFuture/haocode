@@ -3,7 +3,16 @@ import { ref, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import monaco from './MonacoLoader'
 
 const props = defineProps<{ filePath: string }>()
-const emit = defineEmits<{ status: [s: string] }>()
+const emit = defineEmits<{
+  status: [s: string]
+  'selection-change': [ctx: { filePath: string; startLine: number; endLine: number } | null]
+}>()
+
+export interface SelectionContext {
+  filePath: string
+  startLine: number
+  endLine: number
+}
 
 interface Tab { path: string; name: string; content: string; lang: string }
 const tabs = ref<Tab[]>([])
@@ -29,6 +38,32 @@ async function loadFile(path: string): Promise<string> {
   } catch { return '' }
 }
 
+// Define custom light theme
+monaco.editor.defineTheme('haocode-light', {
+  base: 'vs',
+  inherit: true,
+  rules: [],
+  colors: {
+    'editor.background': '#FFFFFF',
+    'editor.foreground': '#1E1E1E',
+    'editor.lineHighlightBackground': '#F5F5F5',
+    'editorLineNumber.foreground': '#999999',
+    'editorLineNumber.activeForeground': '#1E1E1E',
+    'editorGutter.background': '#F8F8F8',
+    'editor.selectionBackground': '#ADD6FF',
+    'editor.inactiveSelectionBackground': '#D6EBFF',
+    'editorCursor.foreground': '#000000',
+    'editorWidget.background': '#F8F8F8',
+    'editorWidget.border': '#E0E0E0',
+    'minimap.background': '#FAFAFA',
+    'scrollbarSlider.background': '#E0E0E099',
+    'scrollbarSlider.hoverBackground': '#C0C0C099',
+    'scrollbarSlider.activeBackground': '#A0A0A099',
+    'editorIndentGuide.background': '#E8E8E8',
+    'editorIndentGuide.activeBackground': '#D0D0D0',
+  },
+})
+
 // Initialize editor on mount
 onMounted(async () => {
   await nextTick()
@@ -37,7 +72,7 @@ onMounted(async () => {
   editor = monaco.editor.create(editorContainer.value, {
     value: '',
     language: 'plaintext',
-    theme: 'vs-dark',
+    theme: 'haocode-light',
     fontSize: 14,
     fontFamily: "'JetBrains Mono', 'Consolas', monospace",
     lineHeight: 22,
@@ -52,6 +87,25 @@ onMounted(async () => {
     cursorBlinking: 'smooth',
     smoothScrolling: true,
     folding: true,
+  })
+
+  // Multi-line selection: position cursor at end of selection
+  let adjustingSelection = false
+  editor.onDidChangeCursorSelection((e) => {
+    const sel = e.selection
+    emit('selection-change', {
+      filePath: activeTab.value,
+      startLine: sel.startLineNumber,
+      endLine: sel.endLineNumber,
+    })
+
+    if (adjustingSelection) return
+    if (sel.startLineNumber !== sel.endLineNumber) {
+      adjustingSelection = true
+      const endPos = e.selection.getEndPosition()
+      editor!.setPosition(endPos)
+      adjustingSelection = false
+    }
   })
 })
 
@@ -95,6 +149,10 @@ function closeTab(path: string) {
   if (activeTab.value === path) {
     const next = tabs.value[idx] || tabs.value[idx - 1]
     activeTab.value = next?.path || ''
+    if (!next) {
+      // No tabs left — clear selection context
+      emit('selection-change', null)
+    }
   }
 }
 
@@ -140,11 +198,11 @@ onUnmounted(() => editor?.dispose())
         <p class="empty-title">Open a file to start</p>
         <p class="empty-hint">Select a file from the explorer or ask Agent to create one</p>
         <div class="empty-actions">
-          <button class="empty-btn">
+          <button class="empty-btn empty-btn-primary">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 5v14M5 12h14"/></svg>
             New File
           </button>
-          <button class="empty-btn">
+          <button class="empty-btn empty-btn-secondary" title="Upload local documents or connect a knowledge base for AI reference.">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 19.5A2.5 2.5 0 016.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z"/></svg>
             Load Knowledge
           </button>
@@ -241,10 +299,32 @@ onUnmounted(() => editor?.dispose())
 
 .empty-btn {
   display: flex; align-items: center; gap: 6px;
-  padding: 8px 16px; font-size: 12px; font-weight: 500;
-  color: var(--text-secondary); background: var(--bg-panel);
-  border: 1px solid var(--border, #D8DEE6); border-radius: 10px;
+  padding: 8px 18px; font-size: 12px; font-weight: 600;
+  border-radius: 10px;
   cursor: pointer; transition: all 0.15s; font-family: inherit;
 }
-.empty-btn:hover { background: rgba(148,189,219,0.12); border-color: #94bddb; }
+
+.empty-btn-primary {
+  color: #FFFFFF;
+  background: #B8D4E3;
+  border: 1px solid #9FC5DA;
+  box-shadow: 0 2px 6px rgba(184, 212, 227, 0.25);
+}
+.empty-btn-primary:hover {
+  background: #9FC5DA;
+  border-color: #8AB8CE;
+  box-shadow: 0 2px 10px rgba(184, 212, 227, 0.4);
+}
+
+.empty-btn-secondary {
+  color: #2E3440;
+  background: #FFFFFF;
+  border: 1px solid #C4CAD4;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.06);
+}
+.empty-btn-secondary:hover {
+  background: #F7F9FC;
+  border-color: #94BDDb;
+  box-shadow: 0 2px 8px rgba(148,189,219,0.18);
+}
 </style>

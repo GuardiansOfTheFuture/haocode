@@ -1,22 +1,83 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
-import { Message } from '@arco-design/web-vue'
+import { ref, watch, onMounted } from 'vue'
 import NavRail from './components/NavRail.vue'
 import FileExplorer from './components/FileExplorer.vue'
 import CodeCanvas from './components/CodeCanvas.vue'
 import AIAgentPanel from './components/AIAgentPanel.vue'
 import StatusBar from './components/StatusBar.vue'
+import type { SelectionContext } from './components/CodeCanvas.vue'
 
 // State
 const selectedFile = ref('')
+const activeFileContent = ref('')
+const selectionContext = ref<SelectionContext | null>(null)
 const selectedModel = ref('mimo-v2.5-pro')
 const wsConnected = ref(false)
-const agentStatus = ref<'idle' | 'thinking' | 'executing'>('idle')
+const agentStatus = ref<string>('idle')
 const showTerminal = ref(false)
 const activeNav = ref('project')
 const showSidebar = ref(false)
+// Menu bar state
+const activeMenu = ref<string | null>(null)
+const menuItems = [
+  {
+    label: 'File', id: 'file',
+    items: [
+      { label: 'New Text File', shortcut: 'Ctrl+N' },
+      { label: 'New File...', shortcut: '' },
+      { label: 'New Window', shortcut: 'Ctrl+Shift+N' },
+      'divider',
+      { label: 'Open File...', shortcut: 'Ctrl+O' },
+      { label: 'Open Folder...', shortcut: 'Ctrl+K Ctrl+O' },
+      { label: 'Open Recent', shortcut: '' },
+      'divider',
+      { label: 'Save', shortcut: 'Ctrl+S' },
+      { label: 'Save As...', shortcut: 'Ctrl+Shift+S' },
+      { label: 'Save All', shortcut: 'Ctrl+K S' },
+      'divider',
+      { label: 'Preferences', shortcut: '' },
+    ]
+  },
+  {
+    label: 'Edit', id: 'edit',
+    items: [
+      { label: 'Undo', shortcut: 'Ctrl+Z' },
+      { label: 'Redo', shortcut: 'Ctrl+Y' },
+      'divider',
+      { label: 'Cut', shortcut: 'Ctrl+X' },
+      { label: 'Copy', shortcut: 'Ctrl+C' },
+      { label: 'Paste', shortcut: 'Ctrl+V' },
+      'divider',
+      { label: 'Find', shortcut: 'Ctrl+F' },
+      { label: 'Replace', shortcut: 'Ctrl+H' },
+    ]
+  },
+  {
+    label: 'View', id: 'view',
+    items: [
+      { label: 'Explorer', shortcut: 'Ctrl+Shift+E' },
+      { label: 'Terminal', shortcut: 'Ctrl+`' },
+      'divider',
+      { label: 'Zoom In', shortcut: 'Ctrl+=' },
+      { label: 'Zoom Out', shortcut: 'Ctrl+-' },
+      { label: 'Reset Zoom', shortcut: 'Ctrl+0' },
+    ]
+  },
+  { label: 'Go To', id: 'goto', items: [{ label: 'Go to File...', shortcut: 'Ctrl+P' }, { label: 'Go to Symbol...', shortcut: 'Ctrl+Shift+O' }] },
+  { label: 'Run', id: 'run', items: [{ label: 'Run Agent', shortcut: 'Ctrl+Enter' }] },
+  { label: 'Terminal', id: 'terminal', items: [{ label: 'New Terminal', shortcut: 'Ctrl+Shift+`' }] },
+  { label: 'Help', id: 'help', items: [{ label: 'About HaoCode', shortcut: '' }, { label: 'Documentation', shortcut: '' }] },
+]
 
-// Panel resize
+function openMenu(id: string) {
+  activeMenu.value = activeMenu.value === id ? null : id
+}
+
+function closeMenu() {
+  activeMenu.value = null
+}
+
+// Panel resize (AI panel)
 const panelWidth = ref(380)
 const isResizing = ref(false)
 
@@ -37,10 +98,43 @@ function onResizeStart(e: MouseEvent) {
   document.addEventListener('mouseup', onUp)
 }
 
+// Sidebar resize
+const sidebarWidth = ref(240)
+const sidebarResizing = ref(false)
+
+function onSidebarResizeStart(e: MouseEvent) {
+  sidebarResizing.value = true
+  const startX = e.clientX
+  const startWidth = sidebarWidth.value
+  const onMove = (ev: MouseEvent) => {
+    const diff = ev.clientX - startX
+    sidebarWidth.value = Math.max(180, Math.min(400, startWidth + diff))
+  }
+  const onUp = () => {
+    sidebarResizing.value = false
+    document.removeEventListener('mousemove', onMove)
+    document.removeEventListener('mouseup', onUp)
+  }
+  document.addEventListener('mousemove', onMove)
+  document.addEventListener('mouseup', onUp)
+}
+
 // File selection
 function onFileSelect(path: string) {
   selectedFile.value = path
 }
+
+// Fetch file content when selected file changes
+watch(selectedFile, async (path) => {
+  if (!path) { activeFileContent.value = ''; return }
+  try {
+    const res = await fetch(`/api/file?path=${encodeURIComponent(path)}`)
+    const data = await res.json()
+    activeFileContent.value = data.content ?? ''
+  } catch {
+    activeFileContent.value = ''
+  }
+})
 
 // Terminal
 function toggleTerminal() {
@@ -77,83 +171,6 @@ onMounted(() => {
             <path d="M14 8V6M14 22v-2M8 14H6M22 14h-2" stroke="#D8DEE6" stroke-width="1"/>
           </svg>
           <span class="brand-name">HaoCode</span>
-        </div>
-
-        <!-- File Menu -->
-        <div class="file-menu-wrap" @mouseenter="showFileMenu = true" @mouseleave="showFileMenu = false">
-          <button class="file-menu-btn">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-              <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6"/>
-            </svg>
-            <span>File</span>
-          </button>
-
-          <!-- Dropdown -->
-          <Transition name="menu">
-            <div v-if="showFileMenu" class="file-menu-dropdown">
-              <!-- Group 1: New -->
-              <div class="menu-group">
-                <div class="menu-item" @click="showFileMenu = false"><span>New Text File</span><span class="shortcut">Ctrl+N</span></div>
-                <div class="menu-item" @click="showFileMenu = false"><span>New File...</span><span class="shortcut"></span></div>
-                <div class="menu-item" @click="showFileMenu = false"><span>New Window</span><span class="shortcut">Ctrl+Shift+N</span></div>
-              </div>
-
-              <div class="menu-divider"></div>
-
-              <!-- Group 2: Open -->
-              <div class="menu-group">
-                <div class="menu-item" @click="openFile"><span>Open File...</span><span class="shortcut">Ctrl+O</span></div>
-                <div class="menu-item" @click="openFolder"><span>Open Folder...</span><span class="shortcut">Ctrl+K Ctrl+O</span></div>
-                <div class="menu-item" @click="showFileMenu = false"><span>Open Workspace from File...</span><span class="shortcut"></span></div>
-                <div class="menu-item has-sub" @mouseenter="showRecent = true" @mouseleave="showRecent = false">
-                  <span>Open Recent</span>
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 5l7 7-7 7"/></svg>
-                  <!-- Recent submenu -->
-                  <Transition name="menu">
-                    <div v-if="showRecent" class="submenu">
-                      <div class="menu-item" v-for="p in recentProjects" :key="p" @click="switchProject(p)">
-                        <span>{{ p }}</span>
-                      </div>
-                      <div v-if="recentProjects.length === 0" class="menu-item disabled">No recent projects</div>
-                    </div>
-                  </Transition>
-                </div>
-              </div>
-
-              <div class="menu-divider"></div>
-
-              <!-- Group 3: Workspace -->
-              <div class="menu-group">
-                <div class="menu-item" @click="showFileMenu = false"><span>Add Folder to Workspace...</span><span class="shortcut"></span></div>
-                <div class="menu-item" @click="showFileMenu = false"><span>Save Workspace As...</span><span class="shortcut"></span></div>
-              </div>
-
-              <div class="menu-divider"></div>
-
-              <!-- Group 4: Save -->
-              <div class="menu-group">
-                <div class="menu-item" @click="saveFile"><span>Save</span><span class="shortcut">Ctrl+S</span></div>
-                <div class="menu-item" @click="showFileMenu = false"><span>Save As...</span><span class="shortcut">Ctrl+Shift+S</span></div>
-                <div class="menu-item" @click="showFileMenu = false"><span>Save All</span><span class="shortcut">Ctrl+K S</span></div>
-              </div>
-
-              <div class="menu-divider"></div>
-
-              <!-- Group 5: Extras -->
-              <div class="menu-group">
-                <div class="menu-item" @click="showFileMenu = false"><span>Share</span><span class="shortcut"></span></div>
-                <div class="menu-item" @click="showFileMenu = false"><span>Auto Save</span><span class="shortcut"></span></div>
-                <div class="menu-item" @click="showFileMenu = false"><span>Preferences</span><span class="shortcut"></span></div>
-              </div>
-
-              <div class="menu-divider"></div>
-
-              <!-- Group 6: Revert -->
-              <div class="menu-group">
-                <div class="menu-item" @click="showFileMenu = false"><span>Revert File</span><span class="shortcut"></span></div>
-              </div>
-            </div>
-          </Transition>
         </div>
 
         <!-- Project Name -->
@@ -208,6 +225,32 @@ onMounted(() => {
       </div>
     </header>
 
+    <!-- Menu Bar -->
+    <div class="menu-bar" @mouseleave="closeMenu">
+      <div
+        v-for="menu in menuItems"
+        :key="menu.id"
+        class="menu-bar-item"
+        :class="{ active: activeMenu === menu.id }"
+        @mouseenter="activeMenu ? (activeMenu = menu.id) : null"
+        @click="openMenu(menu.id)"
+      >
+        <span class="menu-bar-label">{{ menu.label }}</span>
+        <!-- Dropdown -->
+        <Transition name="menu">
+          <div v-if="activeMenu === menu.id" class="menu-dropdown">
+            <template v-for="(item, i) in menu.items" :key="i">
+              <div v-if="item === 'divider'" class="menu-sep"></div>
+              <div v-else class="menu-dropdown-item" @click="closeMenu">
+                <span>{{ (item as any).label }}</span>
+                <span class="menu-shortcut" v-if="(item as any).shortcut">{{ (item as any).shortcut }}</span>
+              </div>
+            </template>
+          </div>
+        </Transition>
+      </div>
+    </div>
+
     <!-- Main Content -->
     <main class="main-content">
       <!-- Left: Nav Rail + Sidebar -->
@@ -219,7 +262,7 @@ onMounted(() => {
 
         <!-- Sidebar Panel -->
         <Transition name="sidebar">
-          <div v-if="showSidebar" class="sidebar-panel">
+          <div v-if="showSidebar" class="sidebar-panel" :style="{ width: sidebarWidth + 'px' }">
             <!-- Explorer -->
             <div v-if="activeNav === 'project'" class="sidebar-content">
               <div class="sidebar-header">Explorer</div>
@@ -259,6 +302,13 @@ onMounted(() => {
             </div>
           </div>
         </Transition>
+
+        <!-- Sidebar resize handle -->
+        <div
+          v-if="showSidebar"
+          class="sidebar-resize-handle"
+          @mousedown="onSidebarResizeStart"
+        ></div>
       </div>
 
       <!-- Center: Code Canvas -->
@@ -266,6 +316,7 @@ onMounted(() => {
         <CodeCanvas
           :file-path="selectedFile"
           @status="agentStatus = $event"
+          @selection-change="selectionContext = $event"
         />
       </div>
 
@@ -280,8 +331,12 @@ onMounted(() => {
         <AIAgentPanel
           v-model:model="selectedModel"
           :ws-connected="wsConnected"
+          :active-file="selectedFile"
+          :active-file-content="activeFileContent"
+          :selection-context="selectionContext"
           @status="agentStatus = $event"
           @open-file="selectedFile = $event"
+          @clear-context="selectionContext = null; selectedFile = ''"
         />
       </div>
     </main>
@@ -506,6 +561,82 @@ body {
   color: var(--text-secondary);
 }
 
+/* Menu Bar */
+.menu-bar {
+  height: 28px;
+  background: #FFFFFF;
+  border-bottom: 1px solid #E0E0E0;
+  display: flex;
+  align-items: center;
+  padding: 0 4px;
+  flex-shrink: 0;
+  z-index: 15;
+}
+
+.menu-bar-item {
+  position: relative;
+  padding: 3px 10px;
+  font-size: 12px;
+  color: #2E3440;
+  cursor: pointer;
+  border-radius: 4px;
+  transition: background 0.1s;
+}
+
+.menu-bar-item:hover,
+.menu-bar-item.active {
+  background: #E8ECF0;
+}
+
+.menu-bar-label {
+  font-weight: 400;
+}
+
+.menu-dropdown {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  min-width: 220px;
+  background: #FFFFFF;
+  border: 1px solid #E0E0E0;
+  border-radius: 6px;
+  box-shadow: 0 4px 16px rgba(0,0,0,0.1);
+  padding: 4px 0;
+  z-index: 100;
+}
+
+.menu-dropdown-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 14px;
+  font-size: 12px;
+  color: #2E3440;
+  cursor: pointer;
+  transition: background 0.1s;
+}
+
+.menu-dropdown-item:hover {
+  background: #E8F4F8;
+}
+
+.menu-shortcut {
+  color: #9BA3B5;
+  font-size: 11px;
+  margin-left: 24px;
+}
+
+.menu-sep {
+  height: 1px;
+  background: #E8ECF0;
+  margin: 3px 0;
+}
+
+/* Menu transition */
+.menu-enter-active { transition: opacity 0.1s ease, transform 0.1s ease; }
+.menu-leave-active { transition: opacity 0.08s ease, transform 0.08s ease; }
+.menu-enter-from, .menu-leave-to { opacity: 0; transform: translateY(-2px); }
+
 /* Main Content */
 .main-content {
   flex: 1;
@@ -559,12 +690,36 @@ body {
 
 /* Sidebar */
 .sidebar-panel {
-  width: 240px;
   background: var(--bg-panel);
-  border-right: 1px solid var(--border-light);
+  border-right: 1px solid #E0E0E0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  flex-shrink: 0;
+}
+
+/* Sidebar resize handle */
+.sidebar-resize-handle {
+  width: 3px;
+  cursor: col-resize;
+  background: transparent;
+  flex-shrink: 0;
+  transition: background 0.15s;
+  position: relative;
+}
+
+.sidebar-resize-handle:hover,
+.sidebar-resize-handle:active {
+  background: #94BDDb;
+}
+
+.sidebar-resize-handle::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: -3px;
+  right: -3px;
+  bottom: 0;
 }
 
 .sidebar-content {

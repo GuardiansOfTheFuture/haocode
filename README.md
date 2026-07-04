@@ -2,6 +2,10 @@
 
 基于 **LangChain + LangGraph + MiMo** 的桌面端 AI 编程助手，Codex/Copilot 风格 UI。
 
+![License](https://img.shields.io/badge/license-MIT-blue.svg)
+![Python](https://img.shields.io/badge/python-3.10+-green.svg)
+![Vue](https://img.shields.io/badge/vue-3.x-brightgreen.svg)
+
 ## 功能特性
 
 - **Monaco Editor** — VS Code 同款代码编辑器，语法高亮、行号、多标签
@@ -99,35 +103,3 @@ ai-coding-agent/
 │   └── dist/                  # 构建产物
 │
 └── tests/                     # 测试
-```
-
-## 配置说明
-
-在 `.env` 文件中配置：
-
-| 变量 | 说明 | 默认值 |
-|---|---|---|
-| `AGENT_DEFAULT_PROVIDER` | 模型提供商 | `mimo` |
-| `AGENT_DEFAULT_MODEL` | 模型名称 | `mimo-v2.5-pro` |
-| `AGENT_MIMO_API_KEY` | MiMo API Key | - |
-| `AGENT_MIMO_BASE_URL` | MiMo API 地址 | `https://token-plan-cn.xiaomimimo.com/v1` |
-| `AGENT_OPENAI_API_KEY` | OpenAI API Key | - |
-| `AGENT_ANTHROPIC_API_KEY` | Anthropic API Key | - |
-| `AGENT_OLLAMA_BASE_URL` | Ollama 地址 | `http://localhost:11434` |
-
-## 开发模式
-
-```bash
-# 前端开发服务器（热更新）
-cd frontend
-npm run dev
-
-# 后端开发服务器
-python -m agent
-```
-
-前端开发服务器会代理 `/api` 和 `/ws` 请求到后端 `http://localhost:8000`。
-
-## License
-
-MIT

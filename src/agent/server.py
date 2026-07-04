@@ -14,8 +14,8 @@ from pydantic import BaseModel
 
 from .core.config import AppConfig
 from .core.llm import create_llm
-from .core.graph import create_agent_graph
-from .core.agent_engine import AgentEngine, AgentCallback
+from .core.agent_engine import AgentCallback
+from .core.orchestrator import Orchestrator
 from .core.task_planner import TaskPlanner
 from .tools.registry import ToolRegistry
 
@@ -48,14 +48,10 @@ logger.info(f"LLM created: {type(llm).__name__}")
 logger.info("Creating ToolRegistry...")
 tool_registry = ToolRegistry(config.project_root)
 tools = tool_registry.get_tools()
+tools_dict = tool_registry.tools  # dict[name, tool]
 
-logger.info("Creating Agent Graph...")
-graph = create_agent_graph(llm, tools)
-compiled_graph = graph.compile()
-logger.info("Agent Graph compiled")
-
-logger.info("Creating AgentEngine...")
-agent_engine = AgentEngine(compiled_graph, config)
+logger.info("Creating Orchestrator...")
+orchestrator = Orchestrator(llm, tools_dict, config)
 
 logger.info("Creating TaskPlanner...")
 task_planner = TaskPlanner(llm)
@@ -195,11 +191,18 @@ async def websocket_chat(websocket: WebSocket):
             data = await websocket.receive_text()
             req = json.loads(data)
             message = req.get("message", "")
+            context_file = req.get("contextFile", "")
+            context_content = req.get("contextContent", "")
+            context_start_line = req.get("contextStartLine", 0)
+            context_end_line = req.get("contextEndLine", 0)
+            context_selected_code = req.get("contextSelectedCode", "")
 
             if not message:
                 continue
 
             logger.info(f"[WS] Received message: {message[:100]}...")
+            if context_file:
+                logger.info(f"[WS] Context file: {context_file} lines {context_start_line}-{context_end_line} ({len(context_content)} chars)")
 
             # 创建回调
             class WebSocketCallback(AgentCallback):
@@ -236,9 +239,16 @@ async def websocket_chat(websocket: WebSocket):
 
             callback = WebSocketCallback()
 
-            # 运行 Agent
+            # 运行 Orchestrator
             try:
-                await agent_engine.run(message, callback)
+                await orchestrator.run(
+                    message, callback,
+                    context_file=context_file,
+                    context_content=context_content,
+                    context_start_line=context_start_line,
+                    context_end_line=context_end_line,
+                    context_selected_code=context_selected_code,
+                )
             except Exception as e:
                 logger.error(f"[WS] Agent error: {e}", exc_info=True)
                 await websocket.send_json({"type": "error", "message": str(e)})

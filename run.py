@@ -1,4 +1,4 @@
-"""使用本地窗口（pywebview）启动 AI 编程代理。"""
+"""Launch AI coding assistant with native window using pywebview."""
 
 import sys
 import os
@@ -11,20 +11,20 @@ sys.path.insert(0, os.path.join(PROJECT_ROOT, "src"))
 
 
 def start_server():
-    """在后台线程中启动 FastAPI 服务器。"""
+    """Start FastAPI server in a background thread."""
     import uvicorn
     uvicorn.run("agent.server:app", host="127.0.0.1", port=8000, log_level="warning")
 
 
 def main():
-    # 启动后端服务器
+    # Start backend server
     server_thread = threading.Thread(target=start_server, daemon=True)
     server_thread.start()
 
-    # 等待服务器就绪
+    # Wait for server to be ready
     time.sleep(2)
 
-    # 打开本地窗口
+    # Open native window
     import webview
     webview.create_window(
         "AI Coding Agent",

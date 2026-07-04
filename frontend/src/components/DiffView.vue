@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, onMounted, onUnmounted } from 'vue'
 import * as Diff from 'diff'
 
 const props = defineProps<{
@@ -13,6 +13,17 @@ const emit = defineEmits<{
 }>()
 
 const fileName = defineModel<string>('fileName', { default: '' })
+const containerRef = ref<HTMLDivElement>()
+
+// Prevent horizontal wheel events from leaking to parent
+function onWheel(e: WheelEvent) {
+  if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+    e.stopPropagation()
+  }
+}
+
+onMounted(() => { containerRef.value?.addEventListener('wheel', onWheel, { passive: false }) })
+onUnmounted(() => { containerRef.value?.removeEventListener('wheel', onWheel) })
 
 // Compute diff
 const diffResult = computed(() => {
@@ -20,21 +31,29 @@ const diffResult = computed(() => {
   return Diff.diffLines(props.original, props.modified)
 })
 
-// Stats
+// Stats — detect "changed" lines (paired remove+add)
 const stats = computed(() => {
   let added = 0
   let removed = 0
-  for (const part of diffResult.value) {
-    if (part.added) added += part.count || 0
-    else if (part.removed) removed += part.count || 0
+  const parts = diffResult.value
+  for (let i = 0; i < parts.length; i++) {
+    if (parts[i].added) added += parts[i].count || 0
+    else if (parts[i].removed) removed += parts[i].count || 0
   }
-  return { added, removed }
+  const changed = Math.min(added, removed)
+  const netAdded = added - changed
+  const netRemoved = removed - changed
+  return { added, removed, changed, netAdded, netRemoved }
 })
 
-// Build side-by-side lines
+// Build side-by-side lines — only changed regions with 2 lines of context
 const sideBySide = computed(() => {
   const left: Array<{ type: 'removed' | 'context' | 'collapsed'; content: string; lineNum?: number }> = []
   const right: Array<{ type: 'added' | 'context' | 'collapsed'; content: string; lineNum?: number }> = []
+
+  // First, build full line arrays with line numbers
+  const allLeft: Array<{ content: string; lineNum: number; changed: boolean }> = []
+  const allRight: Array<{ content: string; lineNum: number; changed: boolean }> = []
 
   let leftLine = 1
   let rightLine = 1
@@ -43,19 +62,62 @@ const sideBySide = computed(() => {
     const lines = part.value.split('\n').filter(l => l !== '')
     if (part.added) {
       for (const line of lines) {
-        left.push({ type: 'context', content: '', lineNum: undefined })
-        right.push({ type: 'added', content: line, lineNum: rightLine++ })
+        allRight.push({ content: line, lineNum: rightLine++, changed: true })
+        allLeft.push({ content: '', lineNum: 0, changed: true })
       }
     } else if (part.removed) {
       for (const line of lines) {
-        left.push({ type: 'removed', content: line, lineNum: leftLine++ })
-        right.push({ type: 'context', content: '', lineNum: undefined })
+        allLeft.push({ content: line, lineNum: leftLine++, changed: true })
+        allRight.push({ content: '', lineNum: 0, changed: true })
       }
     } else {
       for (const line of lines) {
-        left.push({ type: 'context', content: line, lineNum: leftLine++ })
-        right.push({ type: 'context', content: line, lineNum: rightLine++ })
+        allLeft.push({ content: line, lineNum: leftLine++, changed: false })
+        allRight.push({ content: line, lineNum: rightLine++, changed: false })
       }
+    }
+  }
+
+  // Find regions of change and include context
+  const CONTEXT = 2
+  const included = new Set<number>()
+
+  for (let i = 0; i < allLeft.length; i++) {
+    if (allLeft[i].changed || allRight[i].changed) {
+      for (let j = Math.max(0, i - CONTEXT); j <= Math.min(allLeft.length - 1, i + CONTEXT); j++) {
+        included.add(j)
+      }
+    }
+  }
+
+  let lastIdx = -1
+  for (let i = 0; i < allLeft.length; i++) {
+    if (!included.has(i)) continue
+
+    // Insert separator for gaps
+    if (lastIdx >= 0 && i > lastIdx + 1) {
+      left.push({ type: 'collapsed', content: `···`, lineNum: undefined })
+      right.push({ type: 'collapsed', content: `···`, lineNum: undefined })
+    }
+    lastIdx = i
+
+    const l = allLeft[i]
+    const r = allRight[i]
+
+    if (l.changed && l.content) {
+      left.push({ type: 'removed', content: l.content, lineNum: l.lineNum })
+    } else if (l.changed && !l.content) {
+      left.push({ type: 'context', content: '', lineNum: undefined })
+    } else {
+      left.push({ type: 'context', content: l.content, lineNum: l.lineNum })
+    }
+
+    if (r.changed && r.content) {
+      right.push({ type: 'added', content: r.content, lineNum: r.lineNum })
+    } else if (r.changed && !r.content) {
+      right.push({ type: 'context', content: '', lineNum: undefined })
+    } else {
+      right.push({ type: 'context', content: r.content, lineNum: r.lineNum })
     }
   }
 
@@ -64,7 +126,7 @@ const sideBySide = computed(() => {
 </script>
 
 <template>
-  <div class="diff-container">
+  <div class="diff-container" ref="containerRef">
     <!-- Title Bar -->
     <div class="diff-title-bar">
       <div class="diff-title-left">
@@ -75,13 +137,17 @@ const sideBySide = computed(() => {
         <span class="diff-file-name" v-if="fileName">{{ fileName }}</span>
       </div>
       <div class="diff-title-right">
-        <span class="stat" v-if="stats.removed > 0">
-          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#E88B8B" stroke-width="2"><path d="M5 12h14"/></svg>
-          Removed {{ stats.removed }} lines
+        <span class="stat" v-if="stats.changed > 0">
+          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#94bddb" stroke-width="2"><path d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/></svg>
+          Changed {{ stats.changed }} line{{ stats.changed > 1 ? 's' : '' }}
         </span>
-        <span class="stat" v-if="stats.added > 0">
+        <span class="stat" v-if="stats.netRemoved > 0">
+          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#E88B8B" stroke-width="2"><path d="M5 12h14"/></svg>
+          Removed {{ stats.netRemoved }}
+        </span>
+        <span class="stat" v-if="stats.netAdded > 0">
           <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#7BC67E" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
-          Added {{ stats.added }} lines
+          Added {{ stats.netAdded }}
         </span>
         <div class="diff-dropdown">
           <button class="diff-menu-btn" title="Actions">
@@ -148,8 +214,12 @@ const sideBySide = computed(() => {
   border: 1px solid #E8ECF0;
   box-shadow: 0 2px 12px rgba(0, 0, 0, 0.04);
   overflow: hidden;
+  max-width: 100%;
+  max-height: 400px;
   font-family: 'JetBrains Mono', 'Consolas', monospace;
   font-size: 12px;
+  display: flex;
+  flex-direction: column;
 }
 
 /* Title Bar */
@@ -259,12 +329,14 @@ const sideBySide = computed(() => {
 /* Body */
 .diff-body {
   display: flex;
-  min-height: 120px;
-  max-height: 300px;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .diff-col {
   flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -289,6 +361,8 @@ const sideBySide = computed(() => {
 
 .diff-lines {
   flex: 1;
+  min-height: 0;
+  overflow-x: auto;
   overflow-y: auto;
 }
 
@@ -318,9 +392,9 @@ const sideBySide = computed(() => {
 
 .line-content {
   flex: 1;
+  min-width: 0;
   padding: 0 8px;
   white-space: pre;
-  overflow-x: auto;
 }
 
 /* Removed lines (left) */
@@ -356,5 +430,16 @@ const sideBySide = computed(() => {
 
 .diff-line.context .line-content {
   color: #6D7588;
+}
+
+/* Collapsed separator */
+.diff-line.collapsed {
+  background: #F4F6FA;
+}
+
+.diff-line.collapsed .line-content {
+  color: #C4CAD4;
+  font-size: 10px;
+  letter-spacing: 2px;
 }
 </style>
