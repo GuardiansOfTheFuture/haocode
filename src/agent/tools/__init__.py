@@ -1,4 +1,4 @@
-"""Tools module - registry and tool implementations."""
+"""Tools module - provides built-in tools for the AI agent."""
 
 from .registry import ToolRegistry
 

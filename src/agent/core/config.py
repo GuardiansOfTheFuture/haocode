@@ -29,7 +29,7 @@ class AppConfig(BaseSettings):
     )
     max_tool_rounds: int = Field(default=10, description="Max tool call rounds per agent")
     temperature: float = Field(default=0.0, description="Model temperature")
-    max_tokens: int = Field(default=4096, description="Max output tokens")
+    max_tokens: int = Field(default=32768, description="Max output tokens")
     explorer_max_calls: int = Field(default=5, description="Max tool calls for explorer agent")
     writer_max_calls: int = Field(default=7, description="Max tool calls for writer agent")
     reviewer_max_calls: int = Field(default=5, description="Max tool calls for reviewer agent")

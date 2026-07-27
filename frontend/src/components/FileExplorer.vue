@@ -1,5 +1,10 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, reactive } from 'vue'
+import { ref, computed, onMounted, reactive, watch } from 'vue'
+import FileTreeNode from './FileTreeNode.vue'
+
+const props = defineProps<{
+  refreshKey?: number
+}>()
 
 const emit = defineEmits<{
   select: [path: string]
@@ -16,20 +21,44 @@ const searchQuery = ref('')
 
 const ctxMenu = reactive({ show: false, x: 0, y: 0, entry: null as Entry | null })
 
-const HIDDEN = new Set(['__pycache__', '.git', '.venv', 'node_modules', '.idea', '.vscode', 'egg-info'])
+const HIDDEN = new Set([
+  '__pycache__', '.git', '.venv', 'node_modules', '.idea', '.vscode',
+  'egg-info', '.mimocode', '.cache', '.tmp', '.temp', 'dist', 'build',
+  '.pytest_cache', '.mypy_cache', '.tox', '.eggs', '.nyc_output',
+  'coverage', '.next', '.nuxt', '.output', '.sass-cache',
+])
 
 async function loadDir(path: string = '.'): Promise<Entry[]> {
   const res = await fetch(`/api/files?path=${encodeURIComponent(path)}`)
   const data = await res.json()
   return (data.entries || [])
-    .filter((e: Entry) => !HIDDEN.has(e.name) && !e.name.endsWith('.egg-info'))
+    .filter((e: Entry) => {
+      // 过滤以 . 开头的隐藏文件/目录
+      if (e.name.startsWith('.')) return false
+      // 过滤特定目录
+      if (HIDDEN.has(e.name)) return false
+      // 过滤 egg-info 目录
+      if (e.name.endsWith('.egg-info')) return false
+      return true
+    })
     .map((e: Entry) => ({ ...e, children: e.is_dir ? [] : undefined, loaded: false, expanded: false }))
 }
 
+async function getProjectName(): Promise<string> {
+  try {
+    const res = await fetch('/api/config')
+    const data = await res.json()
+    return data.project_root?.split(/[/\\]/).pop() || 'project'
+  } catch {
+    return 'project'
+  }
+}
+
 async function initTree() {
+  const name = await getProjectName()
   const entries = await loadDir('.')
   rootEntry.value = {
-    name: 'ai-coding-agent',
+    name: name,
     path: '.',
     is_dir: true,
     size: 0,
@@ -38,6 +67,13 @@ async function initTree() {
     expanded: true,
   }
 }
+
+// 监听 refreshKey 变化，刷新文件树
+watch(() => props.refreshKey, () => {
+  if (props.refreshKey !== undefined) {
+    initTree()
+  }
+})
 
 async function toggleDir(entry: Entry) {
   if (entry.expanded) {
@@ -112,11 +148,11 @@ async function ctxAction(action: string) {
     await fetch('/api/file', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: `${folderPath}/.keep`, content: '' }) })
     await initTree()
   } else if (action === 'delete') {
-    if (!confirm(`Delete "${entry.name}"?`)) return
+    if (!confirm(`确定删除 "${entry.name}" 吗？`)) return
     await fetch(`/api/file?path=${encodeURIComponent(entry.path)}`, { method: 'DELETE' })
     await initTree()
   } else if (action === 'rename') {
-    const newName = prompt('Rename to:', entry.name)
+    const newName = prompt('重命名为:', entry.name)
     if (!newName || newName === entry.name) return
     const dir = entry.path.split('/').slice(0, -1).join('/')
     const newPath = dir === '.' ? newName : `${dir}/${newName}`
@@ -192,15 +228,15 @@ onMounted(async () => {
         <svg class="search-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/>
         </svg>
-        <input v-model="searchQuery" class="search-input" placeholder="Filter files..." type="text" />
+        <input v-model="searchQuery" class="search-input" placeholder="搜索文件..." type="text" />
       </div>
       <div class="toolbar-actions">
-        <button class="toolbar-btn" @click="collapseAll" title="Collapse all folders">
+        <button class="toolbar-btn" @click="collapseAll" title="折叠所有文件夹">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M4 14h16M4 10h16"/>
           </svg>
         </button>
-        <button class="toolbar-btn" @click="refresh" title="Refresh file tree">
+        <button class="toolbar-btn" @click="refresh" title="刷新文件列表">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M1 4v6h6"/><path d="M23 20v-6h-6"/><path d="M20.49 9A9 9 0 005.64 5.64L1 10m22 4l-4.64 4.36A9 9 0 013.51 15"/>
           </svg>
@@ -230,129 +266,30 @@ onMounted(async () => {
         <span class="name root-name">{{ rootEntry.name }}</span>
       </div>
 
-      <!-- Children (rendered recursively) -->
+      <!-- Children using recursive component -->
       <template v-if="rootEntry.expanded && rootEntry.children">
-        <template v-for="entry in filteredRootChildren" :key="entry.path">
-          <!-- Level 0 -->
-          <div
-            @click="handleClick(entry)"
-            @contextmenu="onContextMenu($event, entry)"
-            class="file-entry"
-            :class="{ selected: selectedPath === entry.path }"
-            style="padding-left: 20px"
-          >
-            <div class="icon-sm">
-              <svg v-if="entry.is_dir" class="arrow" :class="{ open: entry.expanded }" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/>
-              </svg>
-            </div>
-            <div class="icon">
-              <svg :style="{ color: getIconColor(entry.name, entry.is_dir) }" fill="currentColor" viewBox="0 0 24 24">
-                <path v-if="entry.is_dir" d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/>
-                <template v-else>
-                  <rect v-if="getIconType(entry.name, false) === 'js' || getIconType(entry.name, false) === 'ts'" x="2" y="2" width="20" height="20" rx="3" :fill="getIconColor(entry.name, false)"/>
-                  <text v-if="getIconType(entry.name, false) === 'js'" x="12" y="17" text-anchor="middle" font-size="12" font-weight="bold" fill="#000">JS</text>
-                  <text v-else-if="getIconType(entry.name, false) === 'ts'" x="12" y="17" text-anchor="middle" font-size="12" font-weight="bold" fill="#fff">TS</text>
-                  <path v-else d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/>
-                  <path v-if="getIconType(entry.name, false) === 'file'" d="M14 2v6h6" fill="none" stroke="currentColor" stroke-width="1.5"/>
-                </template>
-              </svg>
-            </div>
-            <span class="name">{{ entry.name }}</span>
-          </div>
-
-          <!-- Level 1 children -->
-          <template v-if="entry.is_dir && entry.expanded && entry.children">
-            <template v-for="child in entry.children" :key="child.path">
-              <div
-                @click="handleClick(child)"
-                @contextmenu="onContextMenu($event, child)"
-                class="file-entry" :class="{ selected: selectedPath === child.path }"
-                style="padding-left: 36px"
-              >
-                <div class="icon-sm">
-                  <svg v-if="child.is_dir" class="arrow" :class="{ open: child.expanded }" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/>
-                  </svg>
-                </div>
-                <div class="icon">
-                  <svg :style="{ color: getIconColor(child.name, child.is_dir) }" fill="currentColor" viewBox="0 0 24 24">
-                    <path v-if="child.is_dir" d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/>
-                    <template v-else>
-                      <rect v-if="getIconType(child.name, false) === 'js' || getIconType(child.name, false) === 'ts'" x="2" y="2" width="20" height="20" rx="3" :fill="getIconColor(child.name, false)"/>
-                      <text v-if="getIconType(child.name, false) === 'js'" x="12" y="17" text-anchor="middle" font-size="12" font-weight="bold" fill="#000">JS</text>
-                      <text v-else-if="getIconType(child.name, false) === 'ts'" x="12" y="17" text-anchor="middle" font-size="12" font-weight="bold" fill="#fff">TS</text>
-                      <path v-else d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/>
-                      <path v-if="getIconType(child.name, false) === 'file'" d="M14 2v6h6" fill="none" stroke="currentColor" stroke-width="1.5"/>
-                    </template>
-                  </svg>
-                </div>
-                <span class="name">{{ child.name }}</span>
-              </div>
-
-              <!-- Level 2 children -->
-              <template v-if="child.is_dir && child.expanded && child.children">
-                <template v-for="sub in child.children" :key="sub.path">
-                  <div
-                    @click="handleClick(sub)"
-                    @contextmenu="onContextMenu($event, sub)"
-                    class="file-entry" :class="{ selected: selectedPath === sub.path }"
-                    style="padding-left: 52px"
-                  >
-                    <div class="icon-sm">
-                      <svg v-if="sub.is_dir" class="arrow" :class="{ open: sub.expanded }" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/>
-                      </svg>
-                    </div>
-                    <div class="icon">
-                      <svg :style="{ color: getIconColor(sub.name, sub.is_dir) }" fill="currentColor" viewBox="0 0 24 24">
-                        <path v-if="sub.is_dir" d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/>
-                        <path v-else d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/>
-                      </svg>
-                    </div>
-                    <span class="name">{{ sub.name }}</span>
-                  </div>
-
-                  <!-- Level 3 children -->
-                  <template v-if="sub.is_dir && sub.expanded && sub.children">
-                    <div
-                      v-for="deep in sub.children" :key="deep.path"
-                      @click="handleClick(deep)"
-                      class="file-entry" :class="{ selected: selectedPath === deep.path }"
-                      style="padding-left: 68px"
-                    >
-                      <div class="icon-sm">
-                        <svg v-if="deep.is_dir" class="arrow" :class="{ open: deep.expanded }" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                          <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/>
-                        </svg>
-                      </div>
-                      <div class="icon">
-                        <svg :style="{ color: getIconColor(deep.name, deep.is_dir) }" fill="currentColor" viewBox="0 0 24 24">
-                          <path v-if="deep.is_dir" d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/>
-                          <path v-else d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/>
-                        </svg>
-                      </div>
-                      <span class="name">{{ deep.name }}</span>
-                    </div>
-                  </template>
-                </template>
-              </template>
-            </template>
-          </template>
-        </template>
+        <FileTreeNode
+          v-for="entry in filteredRootChildren"
+          :key="entry.path"
+          :entry="entry"
+          :level="1"
+          :selected-path="selectedPath"
+          @click="handleClick"
+          @contextmenu="onContextMenu"
+        />
       </template>
     </div>
 
     <!-- Context Menu -->
     <Teleport to="body">
       <div v-if="ctxMenu.show" class="ctx-menu" :style="{ left: ctxMenu.x + 'px', top: ctxMenu.y + 'px' }">
-        <div @click="ctxAction('new-file')" class="ctx-item">New File</div>
-        <div @click="ctxAction('new-folder')" class="ctx-item">New Folder</div>
+        <div @click="ctxAction('new-file')" class="ctx-item">新建文件</div>
+        <div @click="ctxAction('new-folder')" class="ctx-item">新建文件夹</div>
         <div class="ctx-divider"></div>
-        <div @click="ctxAction('rename')" class="ctx-item">Rename</div>
-        <div @click="ctxAction('delete')" class="ctx-item danger">Delete</div>
+        <div @click="ctxAction('rename')" class="ctx-item">重命名</div>
+        <div @click="ctxAction('delete')" class="ctx-item danger">删除</div>
         <div class="ctx-divider"></div>
-        <div @click="ctxAction('copy-path')" class="ctx-item">Copy Path</div>
+        <div @click="ctxAction('copy-path')" class="ctx-item">复制路径</div>
       </div>
     </Teleport>
   </div>

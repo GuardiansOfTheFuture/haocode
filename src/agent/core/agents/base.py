@@ -64,6 +64,7 @@ class SpecializedAgent:
         context: str = "",
         on_token: Callable[[str], Awaitable[None]] | None = None,
         on_tool_start: Callable[[str, dict], Awaitable[None]] | None = None,
+        on_ppt_preview: Callable[[dict], Awaitable[None]] | None = None,
     ) -> AgentResult:
         """Run the agent on a task.
 
@@ -72,6 +73,7 @@ class SpecializedAgent:
             context: Optional context (e.g., file content, previous agent output)
             on_token: Optional callback to stream tokens to caller in real-time
             on_tool_start: Optional callback to notify caller of tool calls
+            on_ppt_preview: Optional callback to send PPT preview data
 
         Returns:
             AgentResult with summary and metadata
@@ -99,7 +101,7 @@ class SpecializedAgent:
             async for event in self._compiled.astream_events(
                 {"messages": messages},
                 version="v2",
-                config={"recursion_limit": 100},
+                config={"recursion_limit": 50},
             ):
                 kind = event.get("event", "")
 
@@ -108,31 +110,34 @@ class SpecializedAgent:
                     if chunk and chunk.content:
                         accumulated_text += chunk.content
                         if on_token:
-                            await on_token(chunk.content)
-                        # If tools were used and now we're getting text, agent is answering
-                        if has_used_tools:
-                            tokens_after_tools += 1
-                            # Agent is clearly producing its final answer
-                            if tokens_after_tools > 20:
-                                logger.info(f"[{self.name}] Agent producing final answer, stopping")
-                                break
+                            try:
+                                await on_token(chunk.content)
+                            except Exception as e:
+                                logger.warning(f"[{self.name}] on_token callback error: {e}")
 
                 elif kind == "on_tool_start":
                     tool_name = event.get("name", "")
                     tool_input = event.get("data", {}).get("input", {})
-                    call_key = f"{tool_name}:{json.dumps(tool_input, sort_keys=True)}"
+
+                    # 安全序列化 tool_input
+                    try:
+                        call_key = f"{tool_name}:{json.dumps(tool_input, sort_keys=True)}"
+                    except (TypeError, ValueError):
+                        call_key = f"{tool_name}:{str(tool_input)}"
 
                     if call_key in seen_tool_calls:
                         continue
                     seen_tool_calls.add(call_key)
                     tool_call_count += 1
                     has_used_tools = True
-                    tokens_after_tools = 0  # Reset counter on new tool call
 
                     logger.info(f"[{self.name}] Tool: {tool_name} #{tool_call_count}")
 
                     if on_tool_start:
-                        await on_tool_start(tool_name, tool_input)
+                        try:
+                            await on_tool_start(tool_name, tool_input)
+                        except Exception as e:
+                            logger.warning(f"[{self.name}] on_tool_start callback error: {e}")
 
                     # Track file operations
                     if tool_name == "read_file":
@@ -145,7 +150,24 @@ class SpecializedAgent:
                             result.files_written.append(path)
 
                 elif kind == "on_tool_end":
-                    pass
+                    tool_name = event.get("name", "")
+                    tool_output = event.get("data", {}).get("output", "")
+
+                    # PPT 工具回调 - 处理不同类型的 output
+                    if tool_name in ("generate_ppt", "update_ppt_slide", "add_ppt_slide") and on_ppt_preview:
+                        try:
+                            # tool_output 可能是 str 或 dict
+                            if isinstance(tool_output, str):
+                                ppt_json = json.loads(tool_output)
+                            elif isinstance(tool_output, dict):
+                                ppt_json = tool_output
+                            else:
+                                ppt_json = {}
+
+                            if isinstance(ppt_json, dict) and "error" not in ppt_json:
+                                await on_ppt_preview(ppt_json)
+                        except (json.JSONDecodeError, TypeError, ValueError) as e:
+                            logger.warning(f"[{self.name}] PPT preview callback error: {e}")
 
             result.tool_calls = tool_call_count
             result.summary = accumulated_text.strip()

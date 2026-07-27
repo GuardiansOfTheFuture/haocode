@@ -15,10 +15,20 @@ interface FileEntry {
 const entries = ref<FileEntry[]>([])
 const currentPath = ref('.')
 
+const HIDDEN = new Set(['__pycache__', '.git', '.venv', 'node_modules', '.idea', '.vscode', 'egg-info', '.mimocode'])
+
 async function loadFiles(path: string = '.') {
   const res = await fetch(`/api/files?path=${encodeURIComponent(path)}`)
   const data = await res.json()
-  entries.value = data.entries || []
+  entries.value = (data.entries || []).filter((e: FileEntry) => {
+    // 过滤以 . 开头的隐藏文件/目录
+    if (e.name.startsWith('.')) return false
+    // 过滤特定目录
+    if (HIDDEN.has(e.name)) return false
+    // 过滤 egg-info 目录
+    if (e.name.endsWith('.egg-info')) return false
+    return true
+  })
   currentPath.value = path
 }
 

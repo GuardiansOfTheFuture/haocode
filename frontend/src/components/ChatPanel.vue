@@ -132,7 +132,7 @@ function onKeydown(e: KeyboardEvent) {
         <!-- Tool call -->
         <div v-else-if="msg.role === 'tool_call'" class="flex gap-3 ml-11">
           <div class="bg-yellow-900/30 border border-yellow-700/40 px-3 py-2 rounded-lg text-xs">
-            <span class="text-yellow-400 font-semibold">Tool Call:</span>
+            <span class="text-yellow-400 font-semibold">调用工具:</span>
             <code class="text-green-400 ml-1">{{ msg.name }}</code>
             <span class="text-text-dim ml-1">({{ JSON.stringify(msg.args) }})</span>
           </div>
@@ -184,7 +184,7 @@ function onKeydown(e: KeyboardEvent) {
           class="bg-accent hover:bg-accent-hover disabled:opacity-50 disabled:cursor-not-allowed
                  text-white px-5 py-2.5 rounded-xl text-sm font-semibold transition-colors"
         >
-          Send
+          发送
         </button>
       </div>
     </div>

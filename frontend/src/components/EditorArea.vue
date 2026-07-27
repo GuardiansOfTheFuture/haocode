@@ -279,8 +279,8 @@ defineExpose({ triggerAiAnalyze })
         <div style="flex: 1; overflow: hidden; position: relative">
           <DiffView :original="originalCode" :modified="modifiedCode" />
           <div style="position: absolute; bottom: 16px; right: 16px; display: flex; gap: 8px; z-index: 10">
-            <n-button size="small" @click="onRevert">Revert</n-button>
-            <n-button type="primary" size="small" @click="onApply">Apply</n-button>
+            <n-button size="small" @click="onRevert">撤销</n-button>
+            <n-button type="primary" size="small" @click="onApply">应用</n-button>
           </div>
         </div>
         <SummaryBar :summary="summary" :is-running="isRunning" />
@@ -294,11 +294,11 @@ defineExpose({ triggerAiAnalyze })
       <!-- Empty -->
       <template v-else>
         <div style="flex: 1; display: flex; align-items: center; justify-content: center">
-          <n-empty description="Open a file from the explorer or use AI Chat to modify code">
+          <n-empty description="从文件管理器打开文件，或使用 AI 对话修改代码">
             <template #extra>
               <n-space vertical align="center" style="margin-top: 16px">
-                <n-text depth="3" style="font-size: 13px">Double-click a file in the explorer to open it</n-text>
-                <n-text depth="3" style="font-size: 13px">Right-click a file for AI Analyze</n-text>
+                <n-text depth="3" style="font-size: 13px">双击文件管理器中的文件打开</n-text>
+                <n-text depth="3" style="font-size: 13px">右键点击文件进行 AI 分析</n-text>
               </n-space>
             </template>
           </n-empty>

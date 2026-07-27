@@ -89,8 +89,7 @@ onMounted(async () => {
     folding: true,
   })
 
-  // Multi-line selection: position cursor at end of selection
-  let adjustingSelection = false
+  // Listen to selection changes and emit context
   editor.onDidChangeCursorSelection((e) => {
     const sel = e.selection
     emit('selection-change', {
@@ -98,14 +97,6 @@ onMounted(async () => {
       startLine: sel.startLineNumber,
       endLine: sel.endLineNumber,
     })
-
-    if (adjustingSelection) return
-    if (sel.startLineNumber !== sel.endLineNumber) {
-      adjustingSelection = true
-      const endPos = e.selection.getEndPosition()
-      editor!.setPosition(endPos)
-      adjustingSelection = false
-    }
   })
 })
 
@@ -195,16 +186,16 @@ onUnmounted(() => editor?.dispose())
             </defs>
           </svg>
         </div>
-        <p class="empty-title">Open a file to start</p>
-        <p class="empty-hint">Select a file from the explorer or ask Agent to create one</p>
+        <p class="empty-title">打开文件开始编辑</p>
+        <p class="empty-hint">从文件管理器选择文件，或让助手创建一个</p>
         <div class="empty-actions">
           <button class="empty-btn empty-btn-primary">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 5v14M5 12h14"/></svg>
-            New File
+            新建文件
           </button>
-          <button class="empty-btn empty-btn-secondary" title="Upload local documents or connect a knowledge base for AI reference.">
+          <button class="empty-btn empty-btn-secondary" title="上传本地文档或连接知识库供 AI 参考">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 19.5A2.5 2.5 0 016.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z"/></svg>
-            Load Knowledge
+            加载知识库
           </button>
         </div>
       </div>

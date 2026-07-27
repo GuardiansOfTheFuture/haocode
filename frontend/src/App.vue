@@ -5,6 +5,7 @@ import FileExplorer from './components/FileExplorer.vue'
 import CodeCanvas from './components/CodeCanvas.vue'
 import AIAgentPanel from './components/AIAgentPanel.vue'
 import StatusBar from './components/StatusBar.vue'
+import PPTEditor from './components/PPTEditor.vue'
 import type { SelectionContext } from './components/CodeCanvas.vue'
 
 // State
@@ -17,56 +18,61 @@ const agentStatus = ref<string>('idle')
 const showTerminal = ref(false)
 const activeNav = ref('project')
 const showSidebar = ref(false)
+const projectName = ref('ai-coding-agent')
+const projectRoot = ref('')
+const refreshKey = ref(0)  // 用于触发文件树刷新
+const showPPTEditor = ref(false)  // 是否显示 PPT 编辑器
+const pptGeneratedData = ref<any>(null)  // PPT 生成的数据
 // Menu bar state
 const activeMenu = ref<string | null>(null)
 const menuItems = [
   {
-    label: 'File', id: 'file',
+    label: '文件', id: 'file',
     items: [
-      { label: 'New Text File', shortcut: 'Ctrl+N' },
-      { label: 'New File...', shortcut: '' },
-      { label: 'New Window', shortcut: 'Ctrl+Shift+N' },
+      { label: '新建文本文件', shortcut: 'Ctrl+N' },
+      { label: '新建文件...', shortcut: '' },
+      { label: '新建窗口', shortcut: 'Ctrl+Shift+N' },
       'divider',
-      { label: 'Open File...', shortcut: 'Ctrl+O' },
-      { label: 'Open Folder...', shortcut: 'Ctrl+K Ctrl+O' },
-      { label: 'Open Recent', shortcut: '' },
+      { label: '打开文件...', shortcut: 'Ctrl+O', action: () => openFile() },
+      { label: '打开文件夹...', shortcut: 'Ctrl+K Ctrl+O', action: () => openFolder() },
+      { label: '打开最近', shortcut: '' },
       'divider',
-      { label: 'Save', shortcut: 'Ctrl+S' },
-      { label: 'Save As...', shortcut: 'Ctrl+Shift+S' },
-      { label: 'Save All', shortcut: 'Ctrl+K S' },
+      { label: '保存', shortcut: 'Ctrl+S' },
+      { label: '另存为...', shortcut: 'Ctrl+Shift+S' },
+      { label: '全部保存', shortcut: 'Ctrl+K S' },
       'divider',
-      { label: 'Preferences', shortcut: '' },
+      { label: '设置', shortcut: '' },
     ]
   },
   {
-    label: 'Edit', id: 'edit',
+    label: '编辑', id: 'edit',
     items: [
-      { label: 'Undo', shortcut: 'Ctrl+Z' },
-      { label: 'Redo', shortcut: 'Ctrl+Y' },
+      { label: '撤销', shortcut: 'Ctrl+Z' },
+      { label: '重做', shortcut: 'Ctrl+Y' },
       'divider',
-      { label: 'Cut', shortcut: 'Ctrl+X' },
-      { label: 'Copy', shortcut: 'Ctrl+C' },
-      { label: 'Paste', shortcut: 'Ctrl+V' },
+      { label: '剪切', shortcut: 'Ctrl+X' },
+      { label: '复制', shortcut: 'Ctrl+C' },
+      { label: '粘贴', shortcut: 'Ctrl+V' },
       'divider',
-      { label: 'Find', shortcut: 'Ctrl+F' },
-      { label: 'Replace', shortcut: 'Ctrl+H' },
+      { label: '查找', shortcut: 'Ctrl+F' },
+      { label: '替换', shortcut: 'Ctrl+H' },
     ]
   },
   {
-    label: 'View', id: 'view',
+    label: '视图', id: 'view',
     items: [
-      { label: 'Explorer', shortcut: 'Ctrl+Shift+E' },
-      { label: 'Terminal', shortcut: 'Ctrl+`' },
+      { label: '文件管理器', shortcut: 'Ctrl+Shift+E' },
+      { label: '终端', shortcut: 'Ctrl+`' },
       'divider',
-      { label: 'Zoom In', shortcut: 'Ctrl+=' },
-      { label: 'Zoom Out', shortcut: 'Ctrl+-' },
-      { label: 'Reset Zoom', shortcut: 'Ctrl+0' },
+      { label: '放大', shortcut: 'Ctrl+=' },
+      { label: '缩小', shortcut: 'Ctrl+-' },
+      { label: '重置缩放', shortcut: 'Ctrl+0' },
     ]
   },
-  { label: 'Go To', id: 'goto', items: [{ label: 'Go to File...', shortcut: 'Ctrl+P' }, { label: 'Go to Symbol...', shortcut: 'Ctrl+Shift+O' }] },
-  { label: 'Run', id: 'run', items: [{ label: 'Run Agent', shortcut: 'Ctrl+Enter' }] },
-  { label: 'Terminal', id: 'terminal', items: [{ label: 'New Terminal', shortcut: 'Ctrl+Shift+`' }] },
-  { label: 'Help', id: 'help', items: [{ label: 'About HaoCode', shortcut: '' }, { label: 'Documentation', shortcut: '' }] },
+  { label: '跳转', id: 'goto', items: [{ label: '跳转到文件...', shortcut: 'Ctrl+P' }, { label: '跳转到符号...', shortcut: 'Ctrl+Shift+O' }] },
+  { label: '运行', id: 'run', items: [{ label: '运行助手', shortcut: 'Ctrl+Enter' }] },
+  { label: '终端', id: 'terminal', items: [{ label: '新建终端', shortcut: 'Ctrl+Shift+`' }] },
+  { label: '帮助', id: 'help', items: [{ label: '关于 HaoCode', shortcut: '' }, { label: '文档', shortcut: '' }] },
 ]
 
 function openMenu(id: string) {
@@ -99,7 +105,7 @@ function onResizeStart(e: MouseEvent) {
 }
 
 // Sidebar resize
-const sidebarWidth = ref(240)
+const sidebarWidth = ref(280)
 const sidebarResizing = ref(false)
 
 function onSidebarResizeStart(e: MouseEvent) {
@@ -108,7 +114,7 @@ function onSidebarResizeStart(e: MouseEvent) {
   const startWidth = sidebarWidth.value
   const onMove = (ev: MouseEvent) => {
     const diff = ev.clientX - startX
-    sidebarWidth.value = Math.max(180, Math.min(400, startWidth + diff))
+    sidebarWidth.value = Math.max(200, Math.min(500, startWidth + diff))
   }
   const onUp = () => {
     sidebarResizing.value = false
@@ -141,11 +147,131 @@ function toggleTerminal() {
   showTerminal.value = !showTerminal.value
 }
 
-// WebSocket check
-onMounted(() => {
+// Open Folder / Switch Project
+async function openFolder() {
+  closeMenu()
+
+  // 方案1: 尝试使用 pywebview 原生对话框
+  const pywebview = (window as any).pywebview
+  if (pywebview?.api?.open_folder_dialog) {
+    try {
+      const result = await pywebview.api.open_folder_dialog()
+      if (result) {
+        await switchProject(result)
+      }
+      return
+    } catch (e) {
+      console.warn('[pywebview] 文件对话框失败，回退到输入框', e)
+    }
+  }
+
+  // 方案2: 使用输入框（浏览器模式回退）
+  const path = prompt('请输入项目路径：', projectRoot.value || 'E:\\python-pro\\HaoCode')
+  if (path) {
+    await switchProject(path)
+  }
+}
+
+async function openFile() {
+  closeMenu()
+
+  // 方案1: 尝试使用 pywebview 原生对话框
+  const pywebview = (window as any).pywebview
+  if (pywebview?.api?.open_file_dialog) {
+    try {
+      const result = await pywebview.api.open_file_dialog()
+      if (result) {
+        // 将绝对路径转换为相对路径
+        const relativePath = await getRelativePath(result)
+        if (relativePath) {
+          onFileSelect(relativePath)
+        }
+      }
+      return
+    } catch (e) {
+      console.warn('[pywebview] 文件对话框失败', e)
+    }
+  }
+
+  // 方案2: 使用输入框
+  const path = prompt('请输入文件路径：')
+  if (path) {
+    const relativePath = await getRelativePath(path)
+    if (relativePath) {
+      onFileSelect(relativePath)
+    }
+  }
+}
+
+async function getRelativePath(absolutePath: string): Promise<string | null> {
+  try {
+    const res = await fetch('/api/config')
+    const data = await res.json()
+    const root = data.project_root as string
+    // 简单的路径处理
+    if (absolutePath.startsWith(root)) {
+      return absolutePath.slice(root.length).replace(/^[/\\]/, '').replace(/\\/g, '/')
+    }
+    return absolutePath
+  } catch {
+    return absolutePath
+  }
+}
+
+async function switchProject(path: string) {
+  try {
+    const res = await fetch('/api/project/open', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path })
+    })
+    const data = await res.json()
+
+    if (data.error) {
+      alert(data.error)
+      return
+    }
+
+    // 更新项目信息
+    projectName.value = data.project_name
+    projectRoot.value = data.project_root
+
+    // 清空当前选中的文件
+    selectedFile.value = ''
+    activeFileContent.value = ''
+
+    // 触发文件树刷新
+    refreshKey.value++
+
+    console.log('[App] 项目已切换到:', data.project_root)
+  } catch (e) {
+    console.error('[App] 切换项目失败:', e)
+    alert('切换项目失败')
+  }
+}
+
+// PPT 生成完成回调
+function onPPTGenerated(pptData: any) {
+  console.log('[App] PPT 已生成，显示 PPT 预览')
+  pptGeneratedData.value = pptData
+  showPPTEditor.value = true
+}
+
+// WebSocket check & 初始化
+onMounted(async () => {
   const ws = new WebSocket(`ws://${window.location.host}/ws/chat`)
   ws.onopen = () => { wsConnected.value = true; ws.close() }
   ws.onerror = () => { wsConnected.value = false }
+
+  // 获取初始项目信息
+  try {
+    const res = await fetch('/api/config')
+    const data = await res.json()
+    projectRoot.value = data.project_root
+    projectName.value = data.project_root.split(/[/\\]/).pop() || 'ai-coding-agent'
+  } catch (e) {
+    console.warn('[App] 获取配置失败:', e)
+  }
 
   // Keyboard shortcuts
   document.addEventListener('keydown', (e) => {
@@ -173,12 +299,12 @@ onMounted(() => {
           <span class="brand-name">HaoCode</span>
         </div>
 
-        <!-- Project Name -->
-        <div class="project-tag">
+        <!-- Project Name (动态显示) -->
+        <div class="project-tag" @click="openFolder" title="点击切换项目">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6D7588" stroke-width="1.5">
             <path d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"/>
           </svg>
-          <span>ai-coding-agent</span>
+          <span>{{ projectName }}</span>
         </div>
       </div>
 
@@ -241,7 +367,7 @@ onMounted(() => {
           <div v-if="activeMenu === menu.id" class="menu-dropdown">
             <template v-for="(item, i) in menu.items" :key="i">
               <div v-if="item === 'divider'" class="menu-sep"></div>
-              <div v-else class="menu-dropdown-item" @click="closeMenu">
+              <div v-else class="menu-dropdown-item" @click="(item as any).action ? (item as any).action() : closeMenu()">
                 <span>{{ (item as any).label }}</span>
                 <span class="menu-shortcut" v-if="(item as any).shortcut">{{ (item as any).shortcut }}</span>
               </div>
@@ -266,7 +392,7 @@ onMounted(() => {
             <!-- Explorer -->
             <div v-if="activeNav === 'project'" class="sidebar-content">
               <div class="sidebar-header">Explorer</div>
-              <FileExplorer @select="onFileSelect" />
+              <FileExplorer @select="onFileSelect" :refresh-key="refreshKey" />
             </div>
 
             <!-- Search -->
@@ -295,6 +421,8 @@ onMounted(() => {
               <div class="sidebar-empty">No snapshots yet</div>
             </div>
 
+            <!-- PPT Editor - 已移至主内容区 -->
+
             <!-- Settings -->
             <div v-else-if="activeNav === 'settings'" class="sidebar-content">
               <div class="sidebar-header">Settings</div>
@@ -311,9 +439,11 @@ onMounted(() => {
         ></div>
       </div>
 
-      <!-- Center: Code Canvas -->
-      <div class="canvas-area">
+      <!-- Center: Code Canvas or PPT Editor -->
+      <div class="canvas-area" :class="{ 'ppt-mode': showPPTEditor }">
+        <PPTEditor v-if="showPPTEditor" :ppt-data="pptGeneratedData" />
         <CodeCanvas
+          v-else
           :file-path="selectedFile"
           @status="agentStatus = $event"
           @selection-change="selectionContext = $event"
@@ -337,6 +467,7 @@ onMounted(() => {
           @status="agentStatus = $event"
           @open-file="selectedFile = $event"
           @clear-context="selectionContext = null; selectedFile = ''"
+          @ppt-generated="onPPTGenerated"
         />
       </div>
     </main>
@@ -485,6 +616,18 @@ body {
   background: var(--bg-panel-alt);
   padding: 5px 12px;
   border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.2s;
+  user-select: none;
+}
+
+.project-tag:hover {
+  background: var(--accent-glow);
+  color: var(--text-primary);
+}
+
+.project-tag:active {
+  transform: scale(0.98);
 }
 
 .control-bar-center {
@@ -652,6 +795,11 @@ body {
   flex-direction: column;
 }
 
+.canvas-area.ppt-mode {
+  flex: 1;
+  background: #F8FAFC;
+}
+
 /* Resize Handle */
 .resize-handle {
   width: 4px;
@@ -746,6 +894,15 @@ body {
   justify-content: center;
   color: #C4CAD4;
   font-size: 13px;
+}
+
+.sidebar-ppt {
+  padding: 0 !important;
+  overflow: hidden;
+}
+
+.sidebar-ppt :deep(.ppt-editor) {
+  height: 100%;
 }
 
 .search-input {

@@ -130,7 +130,7 @@ onUnmounted(() => editor?.dispose())
         <div style="text-align: center">
           <svg width="64" height="64" fill="none" stroke="currentColor" stroke-width="1" viewBox="0 0 24 24" style="opacity: 0.2; margin-bottom: 16px"><path stroke-linecap="round" stroke-linejoin="round" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4"/></svg>
           <p style="font-size: 16px; margin-bottom: 4px">AI Coding Agent</p>
-          <p style="font-size: 13px; color: #555">Open a file from the explorer</p>
+          <p style="font-size: 13px; color: #555">从文件管理器打开文件</p>
         </div>
       </div>
     </div>

@@ -52,7 +52,7 @@ function onKeydown(e: KeyboardEvent) {
         <template #icon>
           <n-icon><SendOutline /></n-icon>
         </template>
-        Send
+        发送
       </n-button>
     </div>
   </div>

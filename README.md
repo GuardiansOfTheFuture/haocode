@@ -1,105 +1,170 @@
-# AI Coding Agent
+# HaoCode - AI Coding Agent
 
-基于 **LangChain + LangGraph + MiMo** 的桌面端 AI 编程助手，Codex/Copilot 风格 UI。
+**LangChain + LangGraph 桌面端 AI 编程助手**
 
-![License](https://img.shields.io/badge/license-MIT-blue.svg)
-![Python](https://img.shields.io/badge/python-3.10+-green.svg)
-![Vue](https://img.shields.io/badge/vue-3.x-brightgreen.svg)
+[![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE) [![Python](https://img.shields.io/badge/Python-3.11+-green.svg)](https://www.python.org/downloads/) [![Vue](https://img.shields.io/badge/Vue-3.x-brightgreen.svg)](https://vuejs.org/)
 
-## 功能特性
+> 对标 Claude Code / Cursor 的开源桌面端 AI 编程助手，支持自然语言交互、代码编辑、文件管理、AI 对话、代码 Diff 对比。
 
-- **Monaco Editor** — VS Code 同款代码编辑器，语法高亮、行号、多标签
-- **AI 对话** — 右侧 AI 面板，支持多轮对话
-- **代码 Diff** — AI 修改代码后内嵌 Diff 对比卡片，一键 Apply/Revert
-- **文件管理** — 树形文件浏览器，右键菜单（新建、删除、重命名、AI 分析）
-- **多模型支持** — MiMo、OpenAI、Anthropic、Ollama
-- **WebSocket 实时通信** — 流式 AI 响应
-- **原生窗口** — pywebview 桌面应用
+---
 
-## 技术栈
+## ✨ 功能特性
 
-| 层 | 技术 |
-|---|---|
-| 前端 | Vue 3 + Naive UI + Monaco Editor |
-| 后端 | FastAPI + LangChain + LangGraph |
-| 桌面壳 | pywebview（后续可切 Tauri） |
-| 默认模型 | MiMo-v2.5-Pro（小米） |
+- **AI 对话** - ReAct Agent + WebSocket 流式输出
+- **代码编辑** - Monaco Editor（VS Code 同款），多标签页
+- **代码 Diff** - 自动生成，支持应用/回滚
+- **文件管理** - 树形视图，右键菜单
+- **终端** - Xterm.js + WebSocket
+- **任务规划** - LLM 驱动的任务分解
+- **多模型支持** - MiMo / OpenAI / Anthropic / Ollama
+- **原生窗口** - pywebview / Tauri
+- **数据库** - SQLite / MySQL（Repository 模式）
 
-## 快速开始
+---
 
-### 1. 安装依赖
+## 🛠️ 技术栈
 
-```bash
-# 创建虚拟环境
-python -m venv .venv
-.venv\Scripts\activate    # Windows
-# source .venv/bin/activate  # Linux/Mac
+| 层级 | 技术 | 说明 |
+|---|---|---|
+| **前端框架** | Vue 3 + TypeScript | Composition API + 响应式 UI |
+| **UI 组件库** | Arco Design Vue | 字节跳动出品，企业级组件 |
+| **代码编辑器** | Monaco Editor | VS Code 同款编辑器 |
+| **CSS 框架** | Tailwind CSS | 原子化 CSS |
+| **构建工具** | Vite | 快速开发构建 |
+| **后端框架** | FastAPI | 异步 Python Web 框架 |
+| **AI 框架** | LangChain + LangGraph | Agent 编排 + ReAct 循环 |
+| **默认模型** | MiMo-V2.5-Pro | 小米大模型，OpenAI 兼容协议 |
+| **桌面壳** | pywebview / Tauri | 原生窗口，轻量级 |
+| **数据库** | SQLite / MySQL | Repository 模式抽象 |
+| **配置管理** | pydantic-settings | 类型安全，.env 支持 |
 
-# 安装 Python 依赖
-pip install -e .
+---
 
-# 安装前端依赖
-cd frontend
-npm install
-npm run build
-cd ..
-```
-
-### 2. 配置 API Key
-
-```bash
-# 复制配置模板
-cp .env.example .env
-
-# 编辑 .env，填入你的 API Key
-AGENT_MIMO_API_KEY=your-api-key-here
-```
-
-### 3. 启动
-
-```bash
-# 原生窗口模式
-python run.py
-
-# 或纯后端模式（浏览器访问 http://localhost:8000）
-python -m agent
-```
-
-## 项目结构
+## 📁 项目结构
 
 ```
-ai-coding-agent/
-├── launch.py                  # 启动入口（原生窗口）
-├── run.py                     # pywebview 启动脚本
-├── .env.example               # 配置模板
-├── pyproject.toml             # Python 项目配置
-│
-├── src/agent/                 # Python 后端
-│   ├── __main__.py            # python -m agent 入口
-│   ├── server.py              # FastAPI 服务 + WebSocket
-│   ├── core/
-│   │   ├── config.py          # pydantic-settings 配置
-│   │   ├── llm.py             # LangChain ChatModel 工厂
-│   │   ├── graph.py           # LangGraph Agent 图
-│   │   ├── state.py           # Agent 状态定义
-│   │   └── runner.py          # Agent 运行器
-│   ├── tools/
-│   │   └── file_ops.py        # 文件读写工具
-│   └── db/
-│       ├── base.py            # 抽象 Repository
-│       ├── sqlite_repo.py     # SQLite 实现
-│       └── factory.py         # 工厂函数
-│
-├── frontend/                  # Vue 3 前端
+haocode/
+├── src/agent/               # Python 后端
+│   ├── core/                # Agent 核心逻辑
+│   ├── db/                  # 数据库层
+│   ├── tools/               # AI 工具注册
+│   ├── server.py            # FastAPI + WebSocket
+│   └── __main__.py          # CLI 入口
+├── frontend/                # Vue 3 前端
 │   ├── src/
-│   │   ├── App.vue            # 主布局（左编辑器 + 右 AI 面板）
-│   │   └── components/
-│   │       ├── EditorPanel.vue   # Monaco 编辑器 + 文件树
-│   │       ├── AIPanel.vue       # AI 对话 + Diff 面板
-│   │       ├── FileExplorer.vue  # 文件浏览器
-│   │       ├── DiffView.vue      # Monaco Diff 对比
-│   │       └── StatusBar.vue     # 状态栏
-│   ├── src-tauri/             # Tauri 配置（可选）
-│   └── dist/                  # 构建产物
-│
-└── tests/                     # 测试
+│   │   ├── components/      # UI 组件
+│   │   ├── views/           # 页面视图
+│   │   ├── stores/          # Pinia 状态管理
+│   │   └── services/        # WebSocket 服务
+│   ├── src-tauri/           # Tauri 桌面壳
+│   └── package.json
+├── tests/                   # 测试目录
+├── pyproject.toml           # Python 项目配置
+├── launch.py                # 一键启动脚本
+└── README.md
+```
+
+---
+
+## 🚀 快速开始
+
+### 1. 安装后端依赖
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -e .
+```
+
+### 2. 配置环境变量
+
+创建 `.env` 文件：
+
+```env
+OPENAI_API_KEY=your_api_key
+OPENAI_BASE_URL=https://api.openai.com/v1
+LLM_MODEL=gpt-4
+DATABASE_URL=sqlite:///./data/agent.db
+```
+
+### 3. 安装前端依赖
+
+```bash
+cd frontend && npm install
+```
+
+### 4. 启动项目
+
+```bash
+# 方式一：一键启动（推荐）
+python launch.py
+
+# 方式二：分别启动
+# 后端
+python -m agent
+
+# 前端
+cd frontend && npm run dev
+```
+
+启动后访问 http://localhost:5173
+
+---
+
+## 📖 使用说明
+
+### AI 对话
+
+在右侧面板输入自然语言指令，AI 会自动分析、执行工具并返回结果。
+
+**示例指令：**
+- "帮我读取 README.md"
+- "在 main.py 中添加一个 hello 函数"
+- "列出 src 目录下的所有文件"
+
+### 代码 Diff
+
+AI 修改文件后会自动生成 Diff 卡片，支持：
+- **应用变更** - 将修改写入文件
+- **回滚变更** - 撤销本次修改
+
+---
+
+## 🧩 支持的 AI 工具
+
+| 工具 | 功能 |
+|---|---|
+| `read_file` | 读取文件内容，支持行号范围 |
+| `write_file` | 写入文件，自动创建目录 |
+| `replace_in_file` | 精确替换文件中的文本 |
+| `search_files` | 使用 grep 搜索文件内容 |
+| `list_directory` | 列出目录结构 |
+| `execute_command` | 执行 Shell 命令 |
+
+---
+
+## 🔧 开发指南
+
+### 运行测试
+
+```bash
+pip install -e ".[dev]"
+pytest
+```
+
+### 代码检查
+
+```bash
+ruff check src/
+ruff format src/
+```
+
+### 添加新工具
+
+在 `src/agent/tools/` 下创建新工具文件，参考现有工具实现。
+
+---
+
+## 📄 License
+
+MIT License - 详见 [LICENSE](LICENSE) 文件

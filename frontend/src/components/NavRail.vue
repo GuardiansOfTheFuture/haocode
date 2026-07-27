@@ -14,12 +14,12 @@ const emit = defineEmits<{
 const hoveredItem = ref<string | null>(null)
 
 const navItems = [
-  { id: 'brain', icon: 'brain', label: 'Agent Brain', highlight: true },
-  { id: 'project', icon: 'folder', label: 'Project' },
-  { id: 'memory', icon: 'database', label: 'Agent Memory' },
-  { id: 'tools', icon: 'wrench', label: 'Tool Calls' },
-  { id: 'tests', icon: 'check', label: 'Test Snapshots' },
-  { id: 'settings', icon: 'gear', label: 'Settings' },
+  { id: 'brain', icon: 'brain', label: '助手思维', highlight: true },
+  { id: 'project', icon: 'folder', label: '项目' },
+  { id: 'memory', icon: 'database', label: '助手记忆' },
+  { id: 'tools', icon: 'wrench', label: '工具调用' },
+  { id: 'tests', icon: 'check', label: '测试快照' },
+  { id: 'settings', icon: 'gear', label: '设置' },
 ]
 
 function handleClick(id: string) {
@@ -58,6 +58,12 @@ function handleClick(id: string) {
           </svg>
           <svg v-else-if="item.icon === 'folder'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
             <path d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"/>
+          </svg>
+          <svg v-else-if="item.icon === 'ppt'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+            <rect x="2" y="3" width="20" height="14" rx="2" ry="2"/>
+            <line x1="8" y1="21" x2="16" y2="21"/>
+            <line x1="12" y1="17" x2="12" y2="21"/>
+            <path d="M7 8h4M7 11h6"/>
           </svg>
           <svg v-else-if="item.icon === 'database'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
             <ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/>

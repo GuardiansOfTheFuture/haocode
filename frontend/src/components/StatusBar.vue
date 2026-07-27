@@ -31,7 +31,7 @@ const emit = defineEmits<{
     <div class="status-right">
       <span class="status-item" :class="{ thinking: status === 'thinking' }">
         <span class="dot" :class="status === 'thinking' ? 'thinking' : 'ready'"></span>
-        {{ status === 'thinking' ? 'Thinking...' : 'Ready' }}
+        {{ status === 'thinking' ? '思考中...' : '就绪' }}
       </span>
       <span class="status-item muted">MiMo-v2.5-pro</span>
     </div>

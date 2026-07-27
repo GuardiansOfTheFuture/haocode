@@ -37,7 +37,7 @@ defineProps<{
       <template v-else-if="log.type === 'read'">
         <n-icon :size="14" color="#4cd964" style="margin-top: 2px"><DocumentTextOutline /></n-icon>
         <n-text style="color: #4cd964; font-size: 13px; line-height: 1.6">
-          <n-text depth="3" style="margin-right: 4px">[Read]</n-text>
+          <n-text depth="3" style="margin-right: 4px">[读取]</n-text>
           {{ log.text }}
         </n-text>
       </template>
@@ -46,7 +46,7 @@ defineProps<{
       <template v-else-if="log.type === 'edit'">
         <n-icon :size="14" color="#5ac8fa" style="margin-top: 2px"><CreateOutline /></n-icon>
         <n-text style="color: #5ac8fa; font-size: 13px; line-height: 1.6">
-          <n-text depth="3" style="margin-right: 4px">[Edit]</n-text>
+          <n-text depth="3" style="margin-right: 4px">[编辑]</n-text>
           {{ log.text }}
         </n-text>
         <n-spin v-if="log.loading" :size="12" style="margin-left: 8px; margin-top: 4px" />

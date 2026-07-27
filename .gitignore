@@ -34,3 +34,7 @@ Thumbs.db
 
 # Rust/Tauri
 frontend/src-tauri/target/
+
+# Test artifacts
+output/
+test_*.pptx

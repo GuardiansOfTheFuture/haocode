@@ -133,31 +133,31 @@ const sideBySide = computed(() => {
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#94bddb" stroke-width="1.5">
           <path d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
         </svg>
-        <span class="diff-title-text">Code Diff</span>
+        <span class="diff-title-text">代码对比</span>
         <span class="diff-file-name" v-if="fileName">{{ fileName }}</span>
       </div>
       <div class="diff-title-right">
         <span class="stat" v-if="stats.changed > 0">
           <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#94bddb" stroke-width="2"><path d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/></svg>
-          Changed {{ stats.changed }} line{{ stats.changed > 1 ? 's' : '' }}
+          修改 {{ stats.changed }} 行
         </span>
         <span class="stat" v-if="stats.netRemoved > 0">
           <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#E88B8B" stroke-width="2"><path d="M5 12h14"/></svg>
-          Removed {{ stats.netRemoved }}
+          删除 {{ stats.netRemoved }} 行
         </span>
         <span class="stat" v-if="stats.netAdded > 0">
           <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#7BC67E" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
-          Added {{ stats.netAdded }}
+          新增 {{ stats.netAdded }} 行
         </span>
         <div class="diff-dropdown">
-          <button class="diff-menu-btn" title="Actions">
+          <button class="diff-menu-btn" title="操作">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
               <circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/>
             </svg>
           </button>
           <div class="diff-menu">
-            <button @click.stop="emit('apply-all')">Apply All</button>
-            <button @click.stop="emit('revert-all')">Revert All</button>
+            <button @click.stop="emit('apply-all')">全部应用</button>
+            <button @click.stop="emit('revert-all')">全部撤销</button>
           </div>
         </div>
       </div>
@@ -167,7 +167,7 @@ const sideBySide = computed(() => {
     <div class="diff-body">
       <!-- Left: Original -->
       <div class="diff-col diff-left">
-        <div class="diff-col-header">Original</div>
+        <div class="diff-col-header">原始内容</div>
         <div class="diff-lines">
           <div
             v-for="(line, i) in sideBySide.left"
@@ -187,7 +187,7 @@ const sideBySide = computed(() => {
 
       <!-- Right: Modified -->
       <div class="diff-col diff-right">
-        <div class="diff-col-header">Modified</div>
+        <div class="diff-col-header">修改后</div>
         <div class="diff-lines">
           <div
             v-for="(line, i) in sideBySide.right"

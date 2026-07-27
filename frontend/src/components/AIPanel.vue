@@ -228,7 +228,7 @@ function revertDiff(msg: ChatMsg) {
               <CreateOutline v-else />
             </n-icon>
             <span :style="{ color: msg.name === 'read_file' ? '#94A3B8' : '#22C55E', fontWeight: 500 }">
-              {{ msg.name === 'read_file' ? 'Read' : msg.name === 'write_file' ? 'Write' : msg.name }}
+              {{ msg.name === 'read_file' ? '读取文件' : msg.name === 'write_file' ? '保存文件' : msg.name }}
             </span>
             <span style="color: #64748B; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px">{{ msg.args?.path }}</span>
             <n-icon :size="12" style="margin-left: auto; color: #475569">
@@ -242,7 +242,7 @@ function revertDiff(msg: ChatMsg) {
           <div @click="msg.collapsed = !msg.collapsed"
             style="display: flex; align-items: center; gap: 6px; padding: 8px 12px; background: #1E293B; cursor: pointer; font-size: 12px; border-bottom: 1px solid #334155">
             <n-icon :size="14" color="#22C55E"><GitCompareOutline /></n-icon>
-            <span style="color: #F8FAFC; font-weight: 600">Code Diff</span>
+            <span style="color: #F8FAFC; font-weight: 600">代码对比</span>
             <span style="color: #64748B; margin-left: 4px; font-size: 11px">{{ msg.filePath }}</span>
             <n-icon :size="12" style="margin-left: auto; color: #475569">
               <component :is="msg.collapsed ? ChevronDownOutline : ChevronUpOutline" />
@@ -254,11 +254,11 @@ function revertDiff(msg: ChatMsg) {
           <div v-if="!msg.collapsed" style="display: flex; gap: 6px; padding: 8px 12px; background: #1E293B; border-top: 1px solid #334155">
             <n-button size="small" @click="revertDiff(msg)">
               <template #icon><n-icon><CloseOutline /></n-icon></template>
-              Revert All
+              全部撤销
             </n-button>
             <n-button type="primary" size="small" @click="applyDiff(msg)">
               <template #icon><n-icon><CheckmarkOutline /></n-icon></template>
-              Apply All
+              全部应用
             </n-button>
           </div>
         </div>
@@ -272,7 +272,7 @@ function revertDiff(msg: ChatMsg) {
       <!-- Loading -->
       <div v-if="isRunning" style="display: flex; gap: 8px; align-items: center; padding: 4px 0">
         <n-spin :size="14" />
-        <span style="font-size: 13px; color: #64748B">Thinking...</span>
+        <span style="font-size: 13px; color: #64748B">思考中...</span>
       </div>
     </div>
 
@@ -293,17 +293,17 @@ function revertDiff(msg: ChatMsg) {
         </n-button>
       </div>
       <div style="display: flex; gap: 6px; margin-top: 8px">
-        <n-button size="tiny" quaternary @click="input = 'Read and explain '">
+        <n-button size="tiny" quaternary @click="input = '读取并解释 '">
           <template #icon><n-icon :size="12"><DocumentTextOutline /></n-icon></template>
-          Read
+          读取
         </n-button>
-        <n-button size="tiny" quaternary @click="input = 'Refactor '">
+        <n-button size="tiny" quaternary @click="input = '重构 '">
           <template #icon><n-icon :size="12"><BulbOutline /></n-icon></template>
-          Refactor
+          重构
         </n-button>
-        <n-button size="tiny" quaternary @click="input = 'Fix bugs in '">
+        <n-button size="tiny" quaternary @click="input = '修复 '">
           <template #icon><n-icon :size="12"><CreateOutline /></n-icon></template>
-          Fix
+          修复
         </n-button>
       </div>
     </div>
