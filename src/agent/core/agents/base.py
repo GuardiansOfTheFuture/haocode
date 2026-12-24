@@ -3,14 +3,13 @@
 import json
 import logging
 from dataclasses import dataclass, field
-from typing import Any, Callable, Awaitable
+from typing import Awaitable, Callable
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.tools import BaseTool
 
 from ..graph import create_agent_graph
-from ..state import AgentState
 
 logger = logging.getLogger(__name__)
 
@@ -94,8 +93,6 @@ class SpecializedAgent:
         seen_tool_calls = set()
         tool_call_count = 0
         accumulated_text = ""
-        has_used_tools = False
-        tokens_after_tools = 0
 
         try:
             async for event in self._compiled.astream_events(
@@ -129,7 +126,6 @@ class SpecializedAgent:
                         continue
                     seen_tool_calls.add(call_key)
                     tool_call_count += 1
-                    has_used_tools = True
 
                     logger.info(f"[{self.name}] Tool: {tool_name} #{tool_call_count}")
 

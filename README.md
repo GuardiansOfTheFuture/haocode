@@ -2,7 +2,7 @@
 
 **LangChain + LangGraph 桌面端 AI 编程助手**
 
-[![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE) [![Python](https://img.shields.io/badge/Python-3.11+-green.svg)](https://www.python.org/downloads/) [![Vue](https://img.shields.io/badge/Vue-3.x-brightgreen.svg)](https://vuejs.org/)
+[![CI](https://github.com/GuardiansOfTheFuture/haocode/actions/workflows/ci.yml/badge.svg)](https://github.com/GuardiansOfTheFuture/haocode/actions/workflows/ci.yml) [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE) [![Python](https://img.shields.io/badge/Python-3.11+-green.svg)](https://www.python.org/downloads/) [![Vue](https://img.shields.io/badge/Vue-3.x-brightgreen.svg)](https://vuejs.org/)
 
 > 对标 Claude Code / Cursor 的开源桌面端 AI 编程助手，支持自然语言交互、代码编辑、文件管理、AI 对话、代码 Diff 对比。
 
@@ -78,14 +78,26 @@ pip install -e .
 
 ### 2. 配置环境变量
 
-创建 `.env` 文件：
+复制示例文件，再填入你的 API Key（所有变量都带 `AGENT_` 前缀，
+不带前缀的变量不会被读取）：
+
+```bash
+cp .env.example .env
+```
 
 ```env
-OPENAI_API_KEY=your_api_key
-OPENAI_BASE_URL=https://api.openai.com/v1
-LLM_MODEL=gpt-4
-DATABASE_URL=sqlite:///./data/agent.db
+# 默认使用 MiMo（与代码默认值一致）
+AGENT_DEFAULT_PROVIDER=mimo
+AGENT_DEFAULT_MODEL=mimo-v2.5-pro
+AGENT_MIMO_API_KEY=your_api_key
+
+# 也可以改用 OpenAI / Anthropic / 本地 Ollama，见 .env.example 中的注释
+# AGENT_DEFAULT_PROVIDER=openai
+# AGENT_OPENAI_API_KEY=your_api_key
 ```
+
+> 没有配置任何 API Key 时，AI 对话会报错；先确认 `.env` 里
+> 当前 provider 对应的 `AGENT_*_API_KEY` 已填写（Ollama 本地运行不需要 Key）。
 
 ### 3. 安装前端依赖
 

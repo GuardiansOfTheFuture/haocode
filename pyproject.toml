@@ -40,5 +40,12 @@ where = ["src"]
 line-length = 100
 target-version = "py311"
 
+[tool.ruff.lint]
+# Starter rule set enforced by CI; widen gradually as the codebase is cleaned up.
+select = ["E", "F", "I"]
+# E501: long prompt/docstring lines are common in this codebase; line-length
+# above still guides formatting of regular code.
+ignore = ["E501"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

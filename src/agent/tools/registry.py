@@ -1,10 +1,11 @@
 """Tool registry with logging and output cleaning."""
 
-import os
 import logging
+import os
 import subprocess
 from pathlib import Path
-from langchain_core.tools import tool, BaseTool
+
+from langchain_core.tools import BaseTool, tool
 
 logger = logging.getLogger(__name__)
 
@@ -81,7 +82,7 @@ class ToolRegistry:
 
             # Validate content - reject tool output format
             if _is_tool_output(content):
-                logger.warning(f"[Tool] write_file rejected: content appears to be tool output format")
+                logger.warning("[Tool] write_file rejected: content appears to be tool output format")
                 return "Error: Invalid content format. Please write clean code without line numbers or metadata."
 
             try:
@@ -277,10 +278,18 @@ class ToolRegistry:
             shared_ppt_state: 共享的 PPT 状态字典，用于与 REST API 同步
             llm: LLM 实例，用于生成高质量内容
         """
+        import asyncio
         import json
         import uuid
-        import asyncio
-        from .ppt_tools import generate_ppt_content, generate_ppt_content_with_llm, update_slide_content, add_slide, create_ppt_file, SlideContent
+
+        from .ppt_tools import (
+            SlideContent,
+            add_slide,
+            create_ppt_file,
+            generate_ppt_content,
+            generate_ppt_content_with_llm,
+            update_slide_content,
+        )
         
         # 使用共享状态或创建新状态
         current_ppt = shared_ppt_state if shared_ppt_state is not None else {"data": None}
@@ -346,8 +355,10 @@ class ToolRegistry:
                 return json.dumps({"error": "没有 PPT 数据，请先生成 PPT"})
             try:
                 updates = {}
-                if title: updates["title"] = title
-                if content: updates["content"] = content
+                if title:
+                    updates["title"] = title
+                if content:
+                    updates["content"] = content
                 update_slide_content(current_ppt["data"], slide_index, updates)
                 return json.dumps({"success": True, "slide_index": slide_index})
             except Exception as e:
@@ -378,7 +389,8 @@ class ToolRegistry:
                 return json.dumps({"error": "没有 PPT 数据，请先生成 PPT"})
             try:
                 filename = f"ppt_{uuid.uuid4().hex[:8]}.pptx"
-                output_path = Path(project_root) / "output" / "ppt" / filename
+                output_path = Path(self.project_root) / "output" / "ppt" / filename
+                output_path.parent.mkdir(parents=True, exist_ok=True)
                 create_ppt_file(current_ppt["data"], str(output_path))
                 return json.dumps({"success": True, "download_url": f"/api/ppt/download/{filename}"})
             except Exception as e:

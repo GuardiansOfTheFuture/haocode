@@ -1,7 +1,7 @@
 """python -m agent entry point - starts FastAPI server."""
 
-import sys
 import os
+import sys
 
 # Add src to path for direct execution
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))

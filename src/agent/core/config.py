@@ -1,8 +1,9 @@
 """App configuration via pydantic-settings."""
 
 from pathlib import Path
-from pydantic_settings import BaseSettings
+
 from pydantic import Field
+from pydantic_settings import BaseSettings
 
 # Compute absolute path to .env (project root = parent of src/agent/core/)
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent

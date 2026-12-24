@@ -38,3 +38,6 @@ frontend/src-tauri/target/
 # Test artifacts
 output/
 test_*.pptx
+
+# Accidental literal-tilde directory (e.g. "~/Desktop/..." committed by mistake)
+/~/

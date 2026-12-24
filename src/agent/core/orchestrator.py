@@ -7,9 +7,9 @@ from pathlib import Path
 from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import BaseTool
 
+from .agent_engine import AgentCallback
 from .agents.base import AgentResult
 from .agents.writer import WriterAgent
-from .agent_engine import AgentCallback
 from .config import AppConfig
 
 logger = logging.getLogger(__name__)
@@ -206,6 +206,7 @@ class Orchestrator:
             # 更新共享 PPT 状态
             try:
                 import agent.server as server_module
+
                 from ..tools.ppt_tools import PPTData, SlideContent
 
                 # 转换为 PPTData 格式（用于导出）

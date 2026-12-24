@@ -2,7 +2,6 @@
 
 import json
 import logging
-from typing import Any
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
@@ -118,7 +117,6 @@ class PPTReviewer:
                 ])
 
                 # 提取修复后的 JSON
-                import re
                 text = response.content
                 first = text.find('{')
                 last = text.rfind('}')

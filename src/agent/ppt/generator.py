@@ -3,11 +3,11 @@
 import json
 import logging
 import re
-from typing import Callable, Awaitable
+from typing import Awaitable, Callable
 
 from langchain_core.messages import HumanMessage
 
-from .prompts import SLIDE_PROMPT, COVER_PROMPT
+from .prompts import COVER_PROMPT, SLIDE_PROMPT
 
 logger = logging.getLogger(__name__)
 
@@ -120,7 +120,7 @@ class PPTGenerator:
             logger.warning(f"[Generator] 封面生成失败: {e}")
             return {
                 "title": title or topic,
-                "subtitle": f"研究报告 | 2026年7月",
+                "subtitle": "研究报告 | 2026年7月",
                 "content": [],
                 "layout": "cover",
                 "notes": "",

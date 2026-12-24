@@ -1,20 +1,20 @@
 """FastAPI backend server with ReAct Agent Engine."""
 
-import json
 import asyncio
+import json
 import logging
-import subprocess
 import platform
 from pathlib import Path
+
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from .core.agent_engine import AgentCallback
 from .core.config import AppConfig
 from .core.llm import create_llm
-from .core.agent_engine import AgentCallback
 from .core.orchestrator import Orchestrator
 from .core.task_planner import TaskPlanner
 from .tools.registry import ToolRegistry
@@ -334,7 +334,7 @@ async def get_ppt_state():
 @app.get("/api/ppt/templates")
 async def get_ppt_templates():
     """获取可用的 PPT 模板"""
-    from .tools.ppt_tools import get_templates, PPT_TEMPLATES
+    from .tools.ppt_tools import PPT_TEMPLATES, get_templates
     templates = get_templates()
     return {
         "templates": [
@@ -347,8 +347,8 @@ async def get_ppt_templates():
 @app.post("/api/ppt/generate")
 async def generate_ppt(req: PPTGenerateRequest):
     """生成 PPT 内容 (使用 LLM)"""
-    from .tools.ppt_tools import generate_ppt_content_with_llm, SlideContent
-    import json
+
+    from .tools.ppt_tools import generate_ppt_content_with_llm
     
     logger.info(f"[API] PPT 生成请求: topic={req.topic}")
     
@@ -395,8 +395,9 @@ async def generate_ppt(req: PPTGenerateRequest):
 @app.post("/api/ppt/export")
 async def export_ppt():
     """导出 PPT 文件"""
-    from .tools.ppt_tools import create_ppt_file
     import uuid
+
+    from .tools.ppt_tools import create_ppt_file
     
     if not current_ppt["data"]:
         return {"error": "没有 PPT 数据，请先生成"}
@@ -496,7 +497,7 @@ async def update_ppt_slide(req: PPTUpdateRequest):
 @app.post("/api/ppt/add-slide")
 async def add_ppt_slide(index: int = 0):
     """添加新幻灯片"""
-    from .tools.ppt_tools import add_slide, SlideContent
+    from .tools.ppt_tools import SlideContent, add_slide
     
     if not current_ppt["data"]:
         return {"error": "没有 PPT 数据，请先生成"}
@@ -720,7 +721,9 @@ async def terminal_ws(websocket: WebSocket):
                             rows = data.get('rows', 24)
                             # 在 Windows 上通过 conpty 处理，Linux/Mac 通过 ioctl
                             if platform.system() != 'Windows' and process.stdin is not None:
-                                import struct, fcntl, termios
+                                import fcntl
+                                import struct
+                                import termios
                                 s = struct.pack('HHHH', rows, cols, 0, 0)
                                 try:
                                     fcntl.ioctl(process.stdin.fileno(), termios.TIOCSWINSZ, s)

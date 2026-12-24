@@ -1,8 +1,8 @@
 """Repository factory - creates repository instances based on config."""
 
+from ..config import AppConfig
 from .base import AbstractRepository
 from .sqlite_repo import SQLiteRepository
-from ..config import AppConfig
 
 
 def create_repository(config: AppConfig) -> AbstractRepository:

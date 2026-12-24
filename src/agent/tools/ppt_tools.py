@@ -2,11 +2,10 @@
 
 import json
 import logging
-import os
 import re
-from pathlib import Path
-from typing import List, Optional, Dict, Any
 from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Dict, List
 
 logger = logging.getLogger(__name__)
 
@@ -197,7 +196,7 @@ def generate_ppt_content(topic: str, num_slides: int = 8, style: str = "professi
     # 根据主题和风格生成 PPT 结构
     ppt = PPTData(
         title=topic,
-        subtitle=f"由 HaoCode AI 生成",
+        subtitle="由 HaoCode AI 生成",
         template="default"
     )
     
@@ -273,9 +272,7 @@ async def generate_ppt_content_with_llm(
         from .academic_ppt_config import (
             ACADEMIC_PPT_PROMPT,
             ACADEMIC_REVIEW_PROMPT,
-            detect_presentation_type,
-            get_color_scheme,
-            get_qa_checklist
+            get_qa_checklist,
         )
         has_academic_config = True
     except ImportError:
@@ -730,9 +727,9 @@ def get_filler_content(style: str, index: int) -> List[str]:
     """获取补充内容"""
     return [
         f"• 要点一：第 {index} 部分的核心内容",
-        f"• 要点二：详细的分析和说明",
-        f"• 要点三：关键数据和案例支撑",
-        f"• 要点四：总结和下一步计划"
+        "• 要点二：详细的分析和说明",
+        "• 要点三：关键数据和案例支撑",
+        "• 要点四：总结和下一步计划"
     ]
 
 
@@ -740,10 +737,8 @@ def create_ppt_file(ppt_data: PPTData, output_path: str, template: str = "defaul
     """创建高质量 PPT 文件"""
     try:
         from pptx import Presentation
-        from pptx.util import Inches, Pt, Emu
         from pptx.dml.color import RGBColor
-        from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
-        from pptx.enum.shapes import MSO_SHAPE
+        from pptx.util import Inches
     except ImportError:
         logger.error("[PPT] python-pptx 未安装")
         raise ImportError("请安装 python-pptx: pip install python-pptx")
@@ -796,9 +791,9 @@ def create_ppt_file(ppt_data: PPTData, output_path: str, template: str = "defaul
 
 def create_cover_slide(prs, layout, data, tmpl, primary, secondary, bg):
     """创建封面幻灯片"""
-    from pptx.util import Inches, Pt
     from pptx.dml.color import RGBColor
     from pptx.enum.text import PP_ALIGN
+    from pptx.util import Inches, Pt
     
     slide = prs.slides.add_slide(layout)
     
@@ -840,8 +835,6 @@ def create_cover_slide(prs, layout, data, tmpl, primary, secondary, bg):
 def create_toc_slide(prs, layout, data, tmpl, primary, secondary, text, bg):
     """创建目录幻灯片"""
     from pptx.util import Inches, Pt
-    from pptx.dml.color import RGBColor
-    from pptx.enum.text import PP_ALIGN
     
     slide = prs.slides.add_slide(layout)
     
@@ -888,9 +881,8 @@ def create_toc_slide(prs, layout, data, tmpl, primary, secondary, text, bg):
 
 def create_content_slide(prs, layout, data, tmpl, primary, secondary, accent, text, bg):
     """创建内容幻灯片"""
-    from pptx.util import Inches, Pt
     from pptx.dml.color import RGBColor
-    from pptx.enum.text import PP_ALIGN
+    from pptx.util import Inches, Pt
     
     slide = prs.slides.add_slide(layout)
     
@@ -948,9 +940,9 @@ def create_content_slide(prs, layout, data, tmpl, primary, secondary, accent, te
 
 def create_summary_slide(prs, layout, data, tmpl, primary, secondary, text, bg):
     """创建总结幻灯片"""
-    from pptx.util import Inches, Pt
     from pptx.dml.color import RGBColor
     from pptx.enum.text import PP_ALIGN
+    from pptx.util import Inches, Pt
     
     slide = prs.slides.add_slide(layout)
     

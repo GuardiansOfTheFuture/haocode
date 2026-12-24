@@ -1,6 +1,6 @@
-from .base import SpecializedAgent, AgentResult
-from .explorer import ExplorerAgent
 from .architect import ArchitectAgent
+from .base import AgentResult, SpecializedAgent
+from .explorer import ExplorerAgent
 from .reviewer import ReviewerAgent
 from .writer import WriterAgent
 
