@@ -367,13 +367,13 @@ function replaceMsg(idx: number, patch: Partial<Msg>) {
   messages.value.splice(idx, 1, { ...old, ...patch })
 }
 
-function getToolDisplay(name: string, args?: Record<string, unknown>) {
+function getToolDisplay(name: string | undefined, args?: Record<string, unknown>) {
   if (name === 'read_file') return { label: '读取文件', color: '#4caf50', icon: 'file', detail: args?.path as string || '' }
   if (name === 'write_file') return { label: '保存文件', color: '#2196f3', icon: 'edit', detail: args?.path as string || '' }
   if (name === 'list_directory') return { label: '查看目录', color: '#ff9800', icon: 'folder', detail: args?.path as string || '.' }
   if (name === 'search_files') return { label: '搜索文件', color: '#9c27b0', icon: 'search', detail: args?.pattern as string || '' }
   if (name === 'execute_command') return { label: '执行命令', color: '#f44336', icon: 'terminal', detail: args?.command as string || '' }
-  return { label: name, color: '#607d8b', icon: 'other', detail: '' }
+  return { label: name || '工具', color: '#607d8b', icon: 'other', detail: '' }
 }
 
 // 找到 messages 中最后一条 role=tool 且 name 匹配且 !done 的索引

@@ -161,42 +161,6 @@ async function ctxAction(action: string) {
   }
 }
 
-// --- Icon helpers ---
-function getIconColor(name: string, isDir: boolean): string {
-  if (isDir) return '#C08B30'
-  const ext = name.split('.').pop()?.toLowerCase() || ''
-  const map: Record<string, string> = {
-    py: '#3572A5', js: '#F7DF1E', jsx: '#F7DF1E',
-    ts: '#3178C6', tsx: '#3178C6',
-    json: '#F5A623', md: '#083FA1',
-    html: '#E34C26', htm: '#E34C26',
-    css: '#563D7C', scss: '#563D7C',
-    vue: '#42B883',
-    toml: '#6D8086', yaml: '#6D8086', yml: '#6D8086',
-    ini: '#6D8086', cfg: '#6D8086', env: '#6D8086',
-    log: '#E88B8B', txt: '#6D8086',
-    sql: '#E38C00', rs: '#DEA584', go: '#00ADD8',
-    png: '#A074C4', jpg: '#A074C4', jpeg: '#A074C4',
-    gif: '#A074C4', svg: '#A074C4', ico: '#A074C4', webp: '#A074C4',
-  }
-  return map[ext] || '#6D8086'
-}
-
-function getIconType(name: string, isDir: boolean): string {
-  if (isDir) return 'folder'
-  const ext = name.split('.').pop()?.toLowerCase() || ''
-  const map: Record<string, string> = {
-    py: 'python', js: 'js', jsx: 'js', ts: 'ts', tsx: 'ts',
-    json: 'json', md: 'markdown', html: 'html', htm: 'html',
-    css: 'css', scss: 'css', vue: 'vue',
-    toml: 'config', yaml: 'config', yml: 'config', ini: 'config', cfg: 'config', env: 'config',
-    log: 'log', txt: 'text', sql: 'db',
-    rs: 'code', go: 'code',
-    png: 'image', jpg: 'image', jpeg: 'image', gif: 'image', svg: 'image', ico: 'image', webp: 'image',
-  }
-  return map[ext] || 'file'
-}
-
 // Search filter
 function matchesSearch(entry: Entry): boolean {
   if (!searchQuery.value) return true
