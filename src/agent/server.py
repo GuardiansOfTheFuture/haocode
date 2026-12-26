@@ -17,6 +17,8 @@ from .core.config import AppConfig
 from .core.llm import create_llm
 from .core.orchestrator import Orchestrator
 from .core.task_planner import TaskPlanner
+from .file_ops import delete_path, list_directory, rename_path
+from .file_ops import write_file as write_project_file
 from .tools.registry import ToolRegistry
 
 # Setup logging
@@ -118,22 +120,10 @@ class PPTReorderRequest(BaseModel):
 # === Helper Functions ===
 
 def validate_path(path: str) -> Path:
-    """验证并解析路径，防止路径遍历攻击"""
-    root = Path(config.project_root).resolve()
-    p = Path(path)
-    
-    # 拒绝绝对路径
-    if p.is_absolute():
-        raise ValueError(f"安全错误: 绝对路径不允许访问: {path}")
-    
-    # 解析并规范化路径
-    resolved = (root / p).resolve()
-    
-    # 检查是否在项目根目录内
-    if not resolved.is_relative_to(root):
-        raise ValueError(f"安全错误: 路径遍历不允许: {path}")
-    
-    return resolved
+    """验证并解析路径，防止路径遍历攻击（规则见 file_ops）。"""
+    from .file_ops import resolve_within_root
+
+    return resolve_within_root(config.project_root, path)
 
 
 # === API Routes ===
@@ -150,12 +140,9 @@ async def get_config():
 @app.get("/api/files")
 async def list_files(path: str = "."):
     try:
-        full_path = validate_path(path)
+        full_path = list_directory(config.project_root, path)
     except ValueError as e:
         return {"error": str(e)}
-
-    if not full_path.exists():
-        return {"error": "Path not found"}
 
     # 隐藏文件/目录过滤集合
     HIDDEN_NAMES = {
@@ -207,14 +194,10 @@ async def read_file(path: str):
 @app.post("/api/file")
 async def write_file(req: FileWriteRequest):
     try:
-        full_path = validate_path(req.path)
+        write_project_file(config.project_root, req.path, req.content)
+        return {"success": True, "path": req.path}
     except ValueError as e:
         return {"error": str(e)}
-    
-    try:
-        full_path.parent.mkdir(parents=True, exist_ok=True)
-        full_path.write_text(req.content, encoding="utf-8")
-        return {"success": True, "path": req.path}
     except Exception as e:
         return {"error": str(e)}
 
@@ -222,14 +205,10 @@ async def write_file(req: FileWriteRequest):
 @app.post("/api/rename")
 async def rename_file(req: RenameRequest):
     try:
-        old = validate_path(req.old_path)
-        new = validate_path(req.new_path)
+        rename_path(config.project_root, req.old_path, req.new_path)
+        return {"success": True}
     except ValueError as e:
         return {"error": str(e)}
-    
-    try:
-        old.rename(new)
-        return {"success": True}
     except Exception as e:
         return {"error": str(e)}
 
@@ -237,17 +216,10 @@ async def rename_file(req: RenameRequest):
 @app.delete("/api/file")
 async def delete_file(path: str):
     try:
-        full_path = validate_path(path)
+        delete_path(config.project_root, path)
+        return {"success": True}
     except ValueError as e:
         return {"error": str(e)}
-
-    try:
-        if full_path.is_dir():
-            import shutil
-            shutil.rmtree(full_path)
-        else:
-            full_path.unlink()
-        return {"success": True}
     except Exception as e:
         return {"error": str(e)}
 
