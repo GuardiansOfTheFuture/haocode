@@ -8,7 +8,7 @@
 
 一个对标 Claude Code / Cursor 的桌面端 AI 编程助手，支持自然语言交互、代码编辑、文件管理、AI 对话、代码 Diff 对比。
 
-**GitHub**: https://github.com/GuardiansOfTheFuture/haocode.git
+**GitHub**: https://github.com/GuardiansOfTheFuture/haocode-agent.git
 
 ---
 

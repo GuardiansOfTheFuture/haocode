@@ -2,7 +2,7 @@
 
 **LangChain + LangGraph 桌面端 AI 编程助手**
 
-[![CI](https://github.com/GuardiansOfTheFuture/haocode/actions/workflows/ci.yml/badge.svg)](https://github.com/GuardiansOfTheFuture/haocode/actions/workflows/ci.yml) [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE) [![Python](https://img.shields.io/badge/Python-3.11+-green.svg)](https://www.python.org/downloads/) [![Vue](https://img.shields.io/badge/Vue-3.x-brightgreen.svg)](https://vuejs.org/)
+[![CI](https://github.com/GuardiansOfTheFuture/haocode-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/GuardiansOfTheFuture/haocode-agent/actions/workflows/ci.yml) [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE) [![Python](https://img.shields.io/badge/Python-3.11+-green.svg)](https://www.python.org/downloads/) [![Vue](https://img.shields.io/badge/Vue-3.x-brightgreen.svg)](https://vuejs.org/)
 
 > 对标 Claude Code / Cursor 的开源桌面端 AI 编程助手，支持自然语言交互、代码编辑、文件管理、AI 对话、代码 Diff 对比。
 
@@ -43,7 +43,7 @@
 ## 📁 项目结构
 
 ```
-haocode/
+haocode-agent/
 ├── src/agent/               # Python 后端
 │   ├── core/                # Agent 核心逻辑
 │   ├── db/                  # 数据库层
