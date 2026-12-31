@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 from pathlib import Path
 
@@ -16,11 +17,15 @@ def resolve_within_root(root: str | Path, path: str) -> Path:
     """解析相对路径并确保落在项目根目录内，拒绝绝对路径与遍历。"""
     root_path = Path(root).resolve()
     candidate = Path(path)
-    if candidate.is_absolute():
+    if candidate.anchor or ':' in path:
         raise ValueError(f"安全错误: 绝对路径不允许访问: {path}")
+    if any(part.lower().rstrip(" .") == ".git" for part in candidate.parts):
+        raise ValueError("不能直接操作 Git 内部目录")
     resolved = (root_path / candidate).resolve()
     if not resolved.is_relative_to(root_path):
         raise ValueError(f"安全错误: 路径遍历不允许: {path}")
+    if resolved != Path(os.path.abspath(root_path / candidate)):
+        raise ValueError("请直接打开目标文件，不能通过链接访问")
     return resolved
 
 
@@ -46,7 +51,7 @@ def write_file(root: str | Path, path: str, content: str) -> Path:
     if target.is_dir():
         raise ValueError("目标是目录，不能写入文件内容")
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(content, encoding="utf-8")
+    target.write_text(content, encoding="utf-8", newline="")
     return target
 
 

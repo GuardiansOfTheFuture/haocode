@@ -1,3 +1,3 @@
-"""AI Coding Agent - Desktop AI coding assistant powered by LangChain + LangGraph."""
+"""HaoCode local coding workbench."""
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

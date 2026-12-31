@@ -48,7 +48,7 @@ def create_llm(config: AppConfig) -> BaseChatModel:
         )
 
     if provider == "ollama":
-        from langchain_community.chat_models import ChatOllama
+        from langchain_ollama import ChatOllama
 
         return ChatOllama(
             model=config.default_model,
@@ -62,6 +62,7 @@ def create_llm(config: AppConfig) -> BaseChatModel:
 def list_available_models() -> dict[str, list[str]]:
     """List available models per provider."""
     return {
+        "codex": [""],
         "mimo": ["mimo-v2.5-pro", "mimo-v2.5-pro-ultraspeed", "mimo-v2.5"],
         "openai": ["gpt-4o", "gpt-4o-mini", "gpt-4-turbo"],
         "anthropic": ["claude-sonnet-4-20250514", "claude-3-5-haiku-20241022"],

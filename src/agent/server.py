@@ -1,748 +1,372 @@
-"""FastAPI backend server with ReAct Agent Engine."""
+"""HaoCode local HTTP API. Each request resolves its own project, never a shared cwd."""
 
 import asyncio
-import json
-import logging
-import platform
+from contextlib import asynccontextmanager, suppress
+from contextvars import ContextVar
 from pathlib import Path
+from typing import Literal
+from urllib.parse import unquote
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from .core.agent_engine import AgentCallback
+from . import file_ops, workspace
+from .core import codex_runtime
 from .core.config import AppConfig
-from .core.llm import create_llm
-from .core.orchestrator import Orchestrator
-from .core.task_planner import TaskPlanner
-from .file_ops import delete_path, list_directory, rename_path
-from .file_ops import write_file as write_project_file
-from .tools.registry import ToolRegistry
+from .core.llm import list_available_models
+from .core.orchestrator import Task
+from .db.sqlite_repo import Store
+from .git_api import make_git_router
+from .runs import Runs
+from .terminal import serve_terminal
 
-# Setup logging
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-    handlers=[
-        logging.FileHandler("agent.log", mode="a", encoding="utf-8"),
-        logging.StreamHandler(),
-    ],
-)
-logger = logging.getLogger(__name__)
-
-logger.info("=" * 60)
-logger.info("Starting AI Coding Agent Server")
-logger.info("=" * 60)
-
-# Initialize
-config = AppConfig()
-config.project_root = str(Path(config.project_root).resolve())
-logger.info(f"Config loaded: provider={config.default_provider}, model={config.default_model}")
-logger.info(f"Project root: {config.project_root}")
-
-# Create components
-logger.info("Creating LLM...")
-llm = create_llm(config)
-logger.info(f"LLM created: {type(llm).__name__}")
-
-# 共享 PPT 状态 - Agent 工具和 REST API 共用
-current_ppt = {"data": None, "file_path": None}
-ppt_lock = asyncio.Lock()  # PPT 状态锁，防止并发竞争
-
-logger.info("Creating ToolRegistry...")
-tool_registry = ToolRegistry(config.project_root, shared_ppt_state=current_ppt, llm=llm)
-tools = tool_registry.get_tools()
-tools_dict = tool_registry.tools  # dict[name, tool]
-
-logger.info("Creating Orchestrator...")
-orchestrator = Orchestrator(llm, tools_dict, config)
-
-logger.info("Creating TaskPlanner...")
-task_planner = TaskPlanner(llm)
-
-logger.info("All components initialized successfully")
-
-# FastAPI app
-app = FastAPI(title="AI Coding Agent")
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+FRONTEND = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+project = ContextVar("project")
 
 
-# === Models ===
-
-class ChatRequest(BaseModel):
-    message: str
+class FilePath(BaseModel):
+    path: str = Field(min_length=1)
 
 
-class FileWriteRequest(BaseModel):
-    path: str
+class Write(FilePath):
     content: str
+    original: str | None = None
 
 
-class RenameRequest(BaseModel):
+class Rename(BaseModel):
     old_path: str
     new_path: str
 
 
-class TaskPlanRequest(BaseModel):
-    message: str
+class Metadata(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=160)
+    pinned: bool | None = None
+    archived: bool | None = None
 
 
-class OpenProjectRequest(BaseModel):
-    path: str
+class Key(BaseModel):
+    provider: Literal["openai", "mimo", "anthropic"]
+    key: str = Field(min_length=1, max_length=4096)
 
 
-class PPTGenerateRequest(BaseModel):
-    topic: str
-    num_slides: int = 8
-    style: str = "professional"
-    template: str = "default"
-    language: str = "zh"
+class Answer(BaseModel):
+    id: str
+    allow: bool
 
 
-class PPTUpdateRequest(BaseModel):
-    slide_index: int
-    title: str | None = None
-    content: list[str] | None = None
-    notes: str | None = None
+class Schedule(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    minutes: int = Field(ge=5, le=525600)
+    spec: Task
 
 
-class PPTReorderRequest(BaseModel):
-    new_order: list[int]
+def same_origin(connection):
+    origin = connection.headers.get("origin")
+    host = connection.headers.get("host", "")
+    return (
+        not origin or origin in ("http://" + host, "https://" + host)
+    ) and connection.headers.get("sec-fetch-site") != "cross-site"
 
 
-# === Helper Functions ===
+def create_app(config=None):
+    config = config or AppConfig()
+    default = str(Path(config.project_root).expanduser().resolve())
+    opened = {default}
 
-def validate_path(path: str) -> Path:
-    """验证并解析路径，防止路径遍历攻击（规则见 file_ops）。"""
-    from .file_ops import resolve_within_root
+    @asynccontextmanager
+    async def lifespan(app):
+        nonlocal db, runs
+        db = Store(config.sqlite_path)
+        db.open(default)
+        runs = Runs(db, config)
+        app.state.runs = runs
+        scheduler = asyncio.create_task(runs.scheduler())
+        try:
+            yield
+        finally:
+            scheduler.cancel()
+            await asyncio.gather(
+                scheduler, *[runs.cancel(k) for k in list(runs.active)], return_exceptions=True
+            )
+            db.db.close()
 
-    return resolve_within_root(config.project_root, path)
+    db: Store
+    runs: Runs
+    app = FastAPI(
+        title="HaoCode", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
+    )
+    app.include_router(make_git_router(project.get))
 
+    @app.middleware("http")
+    async def scope(request: Request, call_next):
+        if not same_origin(request):
+            return JSONResponse({"error": "仅允许同源本地访问"}, 403)
+        root = unquote(request.headers.get("X-HaoCode-Root", "")) or default
+        if root not in opened:
+            return JSONResponse({"error": "项目未打开，请重新打开项目"}, 409)
+        token = project.set(root)
+        try:
+            response = await call_next(request)
+            response.headers["X-Frame-Options"] = "DENY"
+            response.headers["X-Content-Type-Options"] = "nosniff"
+            if request.url.path.startswith("/api/"):
+                response.headers["Cache-Control"] = "no-store"
+            return response
+        finally:
+            project.reset(token)
 
-# === API Routes ===
-
-@app.get("/api/config")
-async def get_config():
-    return {
-        "provider": config.default_provider,
-        "model": config.default_model,
-        "project_root": config.project_root,
-    }
-
-
-@app.get("/api/files")
-async def list_files(path: str = "."):
-    try:
-        full_path = list_directory(config.project_root, path)
-    except ValueError as e:
-        return {"error": str(e)}
-
-    # 隐藏文件/目录过滤集合
-    HIDDEN_NAMES = {
-        '__pycache__', '.git', '.venv', 'node_modules', '.idea', '.vscode',
-        'egg-info', '.mimocode', '.cache', '.tmp', '.temp', 'dist', 'build',
-        '.pytest_cache', '.mypy_cache', '.tox', '.eggs', '.nyc_output',
-        'coverage', '.next', '.nuxt', '.output', '.sass-cache',
-    }
-
-    entries = []
-    for item in sorted(full_path.iterdir()):
-        # 过滤以 . 开头的隐藏文件/目录
-        if item.name.startswith("."):
-            continue
-        # 过滤特定目录
-        if item.name in HIDDEN_NAMES:
-            continue
-        # 过滤 egg-info 目录
-        if item.name.endswith('.egg-info'):
-            continue
-        # 过滤常见的隐藏文件
-        if item.name in ('Thumbs.db', 'Desktop.ini', '.DS_Store'):
-            continue
-        entries.append({
-            "name": item.name,
-            "path": str(item.relative_to(config.project_root)).replace("\\", "/"),
-            "is_dir": item.is_dir(),
-            "size": item.stat().st_size if item.is_file() else 0,
-        })
-    return {"entries": entries}
-
-
-@app.get("/api/file")
-async def read_file(path: str):
-    try:
-        full_path = validate_path(path)
-    except ValueError as e:
-        return {"error": str(e)}
-    
-    if not full_path.exists() or not full_path.is_file():
-        return {"error": "File not found"}
-    try:
-        content = full_path.read_text(encoding="utf-8", errors="replace")
-        return {"path": path, "content": content}
-    except Exception as e:
-        return {"error": str(e)}
-
-
-@app.post("/api/file")
-async def write_file(req: FileWriteRequest):
-    try:
-        write_project_file(config.project_root, req.path, req.content)
-        return {"success": True, "path": req.path}
-    except ValueError as e:
-        return {"error": str(e)}
-    except Exception as e:
-        return {"error": str(e)}
-
-
-@app.post("/api/rename")
-async def rename_file(req: RenameRequest):
-    try:
-        rename_path(config.project_root, req.old_path, req.new_path)
-        return {"success": True}
-    except ValueError as e:
-        return {"error": str(e)}
-    except Exception as e:
-        return {"error": str(e)}
-
-
-@app.delete("/api/file")
-async def delete_file(path: str):
-    try:
-        delete_path(config.project_root, path)
-        return {"success": True}
-    except ValueError as e:
-        return {"error": str(e)}
-    except Exception as e:
-        return {"error": str(e)}
-
-
-@app.post("/api/project/open")
-async def open_project(req: OpenProjectRequest):
-    """切换项目根目录"""
-    global tool_registry, tools, tools_dict, orchestrator
-
-    path = Path(req.path).resolve()
-
-    # 验证路径
-    if not path.exists():
-        return {"error": "路径不存在"}
-    if not path.is_dir():
-        return {"error": "不是有效的目录"}
-
-    # 更新配置
-    old_root = config.project_root
-    config.project_root = str(path)
-
-    # 重新初始化 ToolRegistry 和 Orchestrator
-    try:
-        tool_registry = ToolRegistry(config.project_root)
-        tools = tool_registry.get_tools()
-        tools_dict = tool_registry.tools
-        orchestrator = Orchestrator(llm, tools_dict, config)
-        logger.info(f"[API] 项目切换: {old_root} -> {config.project_root}")
-    except Exception as e:
-        # 回滚
-        config.project_root = old_root
-        logger.error(f"[API] 项目切换失败: {e}")
-        return {"error": f"切换失败: {str(e)}"}
-
-    return {
-        "success": True,
-        "project_root": config.project_root,
-        "project_name": path.name
-    }
-
-
-@app.post("/api/task/plan")
-async def plan_task(req: TaskPlanRequest):
-    """任务规划 API"""
-    logger.info(f"[API] Task plan request: {req.message[:100]}...")
-    try:
-        steps = await task_planner.decompose(req.message)
-        return {"steps": [s.to_dict() for s in steps]}
-    except Exception as e:
-        logger.error(f"[API] Task plan error: {e}")
-        return {"error": str(e)}
-
-
-# === PPT API ===
-
-
-@app.get("/api/ppt/state")
-async def get_ppt_state():
-    """获取当前 PPT 状态"""
-    if not current_ppt["data"]:
-        return {"ppt": None}
-    
-    ppt_data = current_ppt["data"]
-    return {
-        "ppt": {
-            "title": ppt_data.title,
-            "subtitle": ppt_data.subtitle,
-            "author": ppt_data.author,
-            "template": ppt_data.template,
-            "slides": [
-                {
-                    "title": s.title,
-                    "subtitle": s.subtitle,
-                    "content": s.content,
-                    "layout": s.layout,
-                    "notes": s.notes
-                }
-                for s in ppt_data.slides
-            ]
-        }
-    }
-
-
-@app.get("/api/ppt/templates")
-async def get_ppt_templates():
-    """获取可用的 PPT 模板"""
-    from .tools.ppt_tools import PPT_TEMPLATES, get_templates
-    templates = get_templates()
-    return {
-        "templates": [
-            {"id": k, "name": v, "colors": PPT_TEMPLATES[k]}
-            for k, v in templates.items()
-        ]
-    }
-
-
-@app.post("/api/ppt/generate")
-async def generate_ppt(req: PPTGenerateRequest):
-    """生成 PPT 内容 (使用 LLM)"""
-
-    from .tools.ppt_tools import generate_ppt_content_with_llm
-    
-    logger.info(f"[API] PPT 生成请求: topic={req.topic}")
-    
-    try:
-        # 使用 LLM 生成 PPT 数据
-        ppt_data = await generate_ppt_content_with_llm(
-            topic=req.topic,
-            num_slides=req.num_slides,
-            style=req.style,
-            language=req.language,
-            llm=llm,  # 传入全局 LLM 实例
-            template=req.template
-        )
-        
-        # 转换为可序列化的格式
-        ppt_json = {
-            "title": ppt_data.title,
-            "subtitle": ppt_data.subtitle,
-            "author": ppt_data.author,
-            "template": req.template,
-            "slides": [
-                {
-                    "title": s.title,
-                    "subtitle": s.subtitle,
-                    "content": s.content,
-                    "layout": s.layout,
-                    "notes": s.notes
-                }
-                for s in ppt_data.slides
-            ]
-        }
-        
-        # 存储当前 PPT 数据
-        current_ppt["data"] = ppt_data
-        current_ppt["data"].template = req.template
-        
-        logger.info(f"[API] PPT 生成成功: {len(ppt_data.slides)} 张幻灯片")
-        return {"success": True, "ppt": ppt_json}
-    except Exception as e:
-        logger.error(f"[API] PPT 生成失败: {e}", exc_info=True)
-        return {"error": str(e)}
-
-
-@app.post("/api/ppt/export")
-async def export_ppt():
-    """导出 PPT 文件"""
-    import uuid
-
-    from .tools.ppt_tools import create_ppt_file
-    
-    if not current_ppt["data"]:
-        return {"error": "没有 PPT 数据，请先生成"}
-    
-    try:
-        # 生成唯一文件名
-        filename = f"ppt_{uuid.uuid4().hex[:8]}.pptx"
-        output_dir = Path(config.project_root) / "output" / "ppt"
-        output_path = output_dir / filename
-        
-        # 创建 PPT 文件
-        file_path = create_ppt_file(
-            current_ppt["data"],
-            str(output_path),
-            template=current_ppt["data"].template
-        )
-        
-        current_ppt["file_path"] = file_path
-        
-        return {
-            "success": True,
-            "file_path": file_path,
-            "filename": filename,
-            "download_url": f"/api/ppt/download/{filename}"
-        }
-    except Exception as e:
-        logger.error(f"[API] PPT 导出失败: {e}")
-        return {"error": str(e)}
-
-
-@app.get("/api/ppt/download/{filename}")
-async def download_ppt(filename: str):
-    """下载 PPT 文件"""
-    from fastapi.responses import FileResponse
-
-    # 防止路径遍历攻击
-    if '..' in filename or '/' in filename or '\\' in filename:
-        return {"error": "无效的文件名"}
-
-    file_path = Path(config.project_root) / "output" / "ppt" / filename
-
-    # 验证文件路径在允许的目录内
-    try:
-        resolved = file_path.resolve()
-        expected_dir = (Path(config.project_root) / "output" / "ppt").resolve()
-        if not str(resolved).startswith(str(expected_dir)):
-            return {"error": "无效的文件路径"}
-    except (ValueError, OSError):
-        return {"error": "无效的文件路径"}
-
-    if not file_path.exists():
-        return {"error": "文件不存在"}
-
-    return FileResponse(
-        path=str(file_path),
-        filename=filename,
-        media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation"
+    app.add_middleware(
+        TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "[::1]", "testserver"]
     )
 
+    @app.exception_handler(ValueError)
+    @app.exception_handler(OSError)
+    async def error(request, exc):
+        return JSONResponse({"error": str(exc)}, 400)
 
-@app.post("/api/ppt/update")
-async def update_ppt_slide(req: PPTUpdateRequest):
-    """更新幻灯片内容"""
-    from .tools.ppt_tools import update_slide_content
-    
-    if not current_ppt["data"]:
-        return {"error": "没有 PPT 数据，请先生成"}
-    
-    try:
-        updates = {}
-        if req.title is not None:
-            updates["title"] = req.title
-        if req.content is not None:
-            updates["content"] = req.content
-        if req.notes is not None:
-            updates["notes"] = req.notes
-        
-        ppt_data = update_slide_content(current_ppt["data"], req.slide_index, updates)
-        current_ppt["data"] = ppt_data
-        
-        # 返回更新后的幻灯片
-        slide = ppt_data.slides[req.slide_index]
-        return {
-            "success": True,
-            "slide": {
-                "title": slide.title,
-                "content": slide.content,
-                "layout": slide.layout,
-                "notes": slide.notes
-            }
-        }
-    except Exception as e:
-        logger.error(f"[API] PPT 更新失败: {e}")
-        return {"error": str(e)}
+    @app.exception_handler(RequestValidationError)
+    async def invalid(request, exc):
+        return JSONResponse({"error": exc.errors()[0]["msg"]}, 422)
 
-
-@app.post("/api/ppt/add-slide")
-async def add_ppt_slide(index: int = 0):
-    """添加新幻灯片"""
-    from .tools.ppt_tools import SlideContent, add_slide
-    
-    if not current_ppt["data"]:
-        return {"error": "没有 PPT 数据，请先生成"}
-    
-    try:
-        new_slide = SlideContent(
-            title="新幻灯片",
-            content=["• 要点一", "• 要点二", "• 要点三"],
-            layout="title_and_content"
-        )
-        ppt_data = add_slide(current_ppt["data"], index, new_slide)
-        current_ppt["data"] = ppt_data
-        
-        return {
-            "success": True,
-            "total_slides": len(ppt_data.slides),
-            "slide_index": index
-        }
-    except Exception as e:
-        return {"error": str(e)}
-
-
-@app.post("/api/ppt/remove-slide")
-async def remove_ppt_slide(index: int = 0):
-    """删除幻灯片"""
-    from .tools.ppt_tools import remove_slide
-    
-    if not current_ppt["data"]:
-        return {"error": "没有 PPT 数据，请先生成"}
-    
-    if len(current_ppt["data"].slides) <= 1:
-        return {"error": "至少保留一张幻灯片"}
-    
-    try:
-        ppt_data = remove_slide(current_ppt["data"], index)
-        current_ppt["data"] = ppt_data
-        
-        return {
-            "success": True,
-            "total_slides": len(ppt_data.slides)
-        }
-    except Exception as e:
-        return {"error": str(e)}
-
-
-@app.post("/api/ppt/reorder")
-async def reorder_ppt_slides(req: PPTReorderRequest):
-    """重新排序幻灯片"""
-    from .tools.ppt_tools import reorder_slides
-    
-    if not current_ppt["data"]:
-        return {"error": "没有 PPT 数据，请先生成"}
-    
-    try:
-        ppt_data = reorder_slides(current_ppt["data"], req.new_order)
-        current_ppt["data"] = ppt_data
-        
-        return {
-            "success": True,
-            "slides": [
-                {"title": s.title, "content": s.content}
-                for s in ppt_data.slides
-            ]
-        }
-    except Exception as e:
-        return {"error": str(e)}
-
-
-# === WebSocket Chat ===
-
-@app.websocket("/ws/chat")
-async def websocket_chat(websocket: WebSocket):
-    """WebSocket Chat - ReAct Agent 流式交互"""
-    await websocket.accept()
-    logger.info("[WS] Chat client connected")
-
-    try:
-        while True:
-            data = await websocket.receive_text()
-
-            # 解析 JSON，防止格式错误导致 WebSocket 断开
-            try:
-                req = json.loads(data)
-            except json.JSONDecodeError:
-                await websocket.send_json({"type": "error", "message": "Invalid JSON format"})
-                continue
-
-            message = req.get("message", "")
-            context_file = req.get("contextFile", "")
-            context_content = req.get("contextContent", "")
-            context_start_line = req.get("contextStartLine", 0)
-            context_end_line = req.get("contextEndLine", 0)
-            context_selected_code = req.get("contextSelectedCode", "")
-
-            if not message or not message.strip():
-                continue
-
-            logger.info(f"[WS] Received message: {message[:100]}...")
-            if context_file:
-                logger.info(f"[WS] Context file: {context_file} lines {context_start_line}-{context_end_line} ({len(context_content)} chars)")
-
-            # 创建回调
-            class WebSocketCallback(AgentCallback):
-                async def on_token(self, token: str):
-                    await websocket.send_json({"type": "token", "content": token})
-
-                async def on_thinking(self, thought: str):
-                    await websocket.send_json({"type": "thinking", "content": thought})
-
-                async def on_tool_start(self, name: str, args: dict):
-                    await websocket.send_json({"type": "tool_start", "name": name, "args": args})
-
-                async def on_tool_end(self, name: str, result: str, duration: float):
-                    await websocket.send_json({
-                        "type": "tool_end",
-                        "name": name,
-                        "result": result[:5000] if len(result) > 5000 else result,
-                        "duration": duration,
-                    })
-
-                async def on_diff(self, file: str, original: str, modified: str):
-                    await websocket.send_json({
-                        "type": "diff",
-                        "file": file,
-                        "original": original,
-                        "modified": modified,
-                    })
-
-                async def on_error(self, error: str):
-                    await websocket.send_json({"type": "error", "message": error})
-
-                async def on_done(self):
-                    await websocket.send_json({"type": "done"})
-
-                async def on_ppt_preview(self, ppt_data: dict):
-                    await websocket.send_json({"type": "ppt_preview", "ppt": ppt_data})
-
-            callback = WebSocketCallback()
-
-            # Heartbeat task — sends periodic pings during long operations
-            async def heartbeat():
-                while True:
-                    await asyncio.sleep(3)
-                    try:
-                        await websocket.send_json({"type": "heartbeat"})
-                    except Exception:
-                        break
-
-            heartbeat_task = asyncio.create_task(heartbeat())
-
-            # 运行 Orchestrator
-            try:
-                await orchestrator.run(
-                    message, callback,
-                    context_file=context_file,
-                    context_content=context_content,
-                    context_start_line=context_start_line,
-                    context_end_line=context_end_line,
-                    context_selected_code=context_selected_code,
-                )
-            except Exception as e:
-                logger.error(f"[WS] Agent error: {e}", exc_info=True)
-                await websocket.send_json({"type": "error", "message": str(e)})
-                await websocket.send_json({"type": "done"})
-            finally:
-                heartbeat_task.cancel()
-
-    except WebSocketDisconnect:
-        logger.info("[WS] Chat client disconnected")
-    except Exception as e:
-        logger.error(f"[WS] Chat error: {e}", exc_info=True)
-
-
-# === WebSocket Terminal ===
-
-@app.websocket("/ws/terminal")
-async def terminal_ws(websocket: WebSocket):
-    """WebSocket Terminal"""
-    await websocket.accept()
-    logger.info("[WS] Terminal client connected")
-
-    shell = "cmd.exe" if platform.system() == "Windows" else "bash"
-    process = None
-
-    try:
-        process = await asyncio.create_subprocess_shell(
-            shell,
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            cwd=config.project_root,
-        )
-        logger.info(f"[WS] Terminal process started: {shell}")
-
-        async def read_output():
-            """从进程读取输出并发送到 WebSocket"""
-            while True:
-                if process.stdout is None:
-                    break
-                try:
-                    data = await asyncio.wait_for(process.stdout.read(1024), timeout=0.1)
-                    if not data:
-                        break
-                    await websocket.send_text(data.decode("utf-8", errors="replace"))
-                except asyncio.TimeoutError:
-                    continue
-                except Exception:
-                    break
-
-        async def read_input():
-            """从 WebSocket 读取输入并发送到进程"""
-            while True:
-                try:
-                    msg = await websocket.receive_text()
-                    
-                    # 尝试解析 JSON 消息（可能是 resize 事件）
-                    try:
-                        data = json.loads(msg)
-                        if isinstance(data, dict) and data.get('type') == 'resize':
-                            cols = data.get('cols', 80)
-                            rows = data.get('rows', 24)
-                            # 在 Windows 上通过 conpty 处理，Linux/Mac 通过 ioctl
-                            if platform.system() != 'Windows' and process.stdin is not None:
-                                import fcntl
-                                import struct
-                                import termios
-                                s = struct.pack('HHHH', rows, cols, 0, 0)
-                                try:
-                                    fcntl.ioctl(process.stdin.fileno(), termios.TIOCSWINSZ, s)
-                                except Exception as e:
-                                    logger.warning(f"[WS] Terminal resize failed: {e}")
-                            continue
-                    except json.JSONDecodeError:
-                        pass
-                    
-                    if process.stdin is None:
-                        break
-                    process.stdin.write(msg.encode("utf-8"))
-                    await process.stdin.drain()
-                except Exception:
-                    break
-
-        await asyncio.gather(
-            read_output(),
-            read_input(),
-            return_exceptions=True,
+    @app.get("/api/config")
+    async def settings():
+        models = list_available_models()
+        ready = {k: bool(getattr(config, k + "_api_key", None)) for k in models}
+        ready.update(codex=codex_runtime.available(), ollama=True)
+        provider = config.default_provider
+        if provider not in models:
+            provider = "mimo"
+        if not ready[provider] and ready["codex"]:
+            provider = "codex"
+        model = config.default_model if provider == config.default_provider else models[provider][0]
+        if provider == "codex" and model == "mimo-v2.5-pro":
+            model = ""
+        return dict(
+            provider=provider,
+            model=model,
+            models=models,
+            ready=ready,
+            project_root=project.get(),
+            projects=db.projects(),
+            theme=config.theme,
         )
 
-    except WebSocketDisconnect:
-        logger.info("[WS] Terminal client disconnected")
-    except Exception as e:
-        logger.error(f"[WS] Terminal error: {e}")
+    @app.post("/api/key")
+    async def set_key(req: Key):
+        if not req.key.strip():
+            raise ValueError("请输入 API Key")
+        setattr(config, req.provider + "_api_key", req.key.strip())
+        return {"success": True}
+
+    @app.post("/api/project/open")
+    async def open_project(req: FilePath):
+        path = Path(req.path).expanduser().resolve()
+        if not path.is_dir():
+            raise ValueError("请提供存在的项目文件夹路径")
+        root = str(path)
+        db.open(root)
+        opened.add(root)
+        return dict(success=True, project_root=root, project_name=path.name)
+
+    @app.get("/api/skills")
+    def list_skills():
+        return workspace.skills(project.get())
+
+    @app.get("/api/files")
+    def files(path: str = "."):
+        return {"entries": workspace.listing(project.get(), path)}
+
+    @app.get("/api/search")
+    def search(q: str, names: bool = False):
+        return {"matches": workspace.search(project.get(), q, names_only=names)}
+
+    @app.get("/api/file")
+    def read(path: str):
+        return {"path": path, "content": workspace.text_file(project.get(), path)}
+
+    @app.post("/api/file")
+    async def write(req: Write):
+        root = project.get()
+        dest = file_ops.resolve_within_root(root, req.path)
+        current = workspace.text_file(root, req.path) if dest.exists() else None
+        if current != req.original:
+            raise ValueError("文件已被其他操作修改，或同名文件已存在。请先比较磁盘内容。")
+        file_ops.write_file(root, req.path, req.content)
+        return {"success": True, "path": req.path}
+
+    @app.post("/api/directory")
+    async def mkdir(req: FilePath):
+        file_ops.resolve_within_root(project.get(), req.path).mkdir(parents=True, exist_ok=False)
+        return {"success": True}
+
+    @app.post("/api/rename")
+    async def rename(req: Rename):
+        file_ops.rename_path(project.get(), req.old_path, req.new_path)
+        return {"success": True}
+
+    @app.delete("/api/file")
+    async def remove(path: str):
+        file_ops.delete_path(project.get(), path)
+        return {"success": True}
+
+    @app.get("/api/threads")
+    async def threads(q: str = ""):
+        return db.threads(project.get(), q)
+
+    @app.get("/api/threads/{key}")
+    async def thread(key: str):
+        return {
+            **db.check(project.get(), key),
+            "turns": runs.snapshot(key),
+            "queue": runs.queue(key),
+        }
+
+    @app.patch("/api/threads/{key}")
+    async def update(key: str, req: Metadata):
+        db.check(project.get(), key)
+        if key in runs.active and req.archived:
+            raise ValueError("请先停止任务")
+        db.update(key, **req.model_dump())
+        return {"success": True}
+
+    @app.delete("/api/threads/{key}")
+    async def delete(key: str):
+        db.check(project.get(), key)
+        if key in runs.active:
+            raise ValueError("请先停止任务")
+        db.delete(key)
+        return {"success": True}
+
+    @app.post("/api/threads/{key}/fork")
+    async def fork(key: str, through: str = ""):
+        db.check(project.get(), key)
+        if key in runs.active:
+            raise ValueError("请等待任务结束后再分叉")
+        return {"id": db.fork(project.get(), key, through)}
+
+    @app.post("/api/run")
+    async def run(req: Task, thread: str = ""):
+        return {"id": runs.start(project.get(), req, thread)}
+
+    @app.post("/api/threads/{key}/queue")
+    async def enqueue(key: str, req: Task):
+        return runs.enqueue(project.get(), key, req)
+
+    @app.delete("/api/threads/{key}/queue/{item_id}")
+    async def dequeue(key: str, item_id: str):
+        db.check(project.get(), key)
+        return runs.dequeue(key, item_id)
+
+    @app.post("/api/threads/{key}/cancel")
+    async def cancel(key: str):
+        db.check(project.get(), key)
+        await runs.cancel(key)
+        return {"success": True}
+
+    @app.post("/api/threads/{key}/approve")
+    async def approve(key: str, req: Answer):
+        db.check(project.get(), key)
+        runs.answer(key, req.id, req.allow)
+        return {"success": True}
+
+    @app.get("/api/schedules")
+    async def schedules():
+        return db.schedules(project.get())
+
+    @app.post("/api/schedules")
+    async def add_schedule(req: Schedule):
+        if req.spec.mode == "agent" or req.spec.attachments or req.spec.skill:
+            raise ValueError("定时任务仅支持只读模式，不支持附件或技能")
+        return {"id": db.add_schedule(project.get(), req.name, req.spec.model_dump(), req.minutes)}
+
+    @app.post("/api/schedules/{key}")
+    async def schedule_action(key: str, action: Literal["pause", "resume", "run"]):
+        item = next((s for s in db.schedules(project.get()) if s["id"] == key), None)
+        if not item:
+            raise ValueError("未找到定时任务")
+        if action == "run":
+            return {"id": runs.launch(item)}
+        db.enable_schedule(project.get(), key, action == "resume")
+        return {"success": True}
+
+    @app.delete("/api/schedules/{key}")
+    async def delete_schedule(key: str):
+        db.delete_schedule(project.get(), key)
+        return {"success": True}
+
+    @app.websocket("/ws/chat")
+    async def chat(websocket: WebSocket, root: str, thread: str):
+        if not same_origin(websocket) or root not in opened:
+            return await websocket.close(1008)
         try:
-            await websocket.send_text(f"\r\nTerminal error: {e}\r\n")
-        except Exception:
+            db.check(root, thread)
+        except ValueError:
+            return await websocket.close(1008)
+        await websocket.accept()
+        event = asyncio.Event()
+        event.set()
+        previous = None
+        last_queue = []
+        signals = runs.watchers.setdefault(thread, set())
+        signals.add(event)
+        disconnect = asyncio.create_task(websocket.receive())
+        try:
+            while not disconnect.done():
+                try:
+                    await asyncio.wait_for(event.wait(), 5)
+                except TimeoutError:
+                    await websocket.send_json({"type": "heartbeat"})
+                    continue
+                event.clear()
+                active = thread in runs.active
+                if active:
+                    turn = runs.active[thread][1]
+                else:
+                    turns = db.turns(thread)
+                    if not turns:
+                        break
+                    turn = turns[-1]
+                if previous and previous != turn["id"]:
+                    await websocket.send_json({"type": "history", "turns": runs.snapshot(thread)})
+                previous = turn["id"]
+                queue = runs.queue(thread)
+                if queue != last_queue:
+                    await websocket.send_json({"type": "queue", "queue": queue})
+                    last_queue = queue
+                await websocket.send_json({"type": "turn", "turn": turn})
+                if not active:
+                    break
+                await asyncio.sleep(0.055)
+        except (WebSocketDisconnect, OSError):
             pass
-    finally:
-        if process:
-            try:
-                process.terminate()
-                await process.wait()
-            except Exception:
-                pass
+        finally:
+            disconnect.cancel()
+            signals.discard(event)
+            if not signals:
+                runs.watchers.pop(thread, None)
+            with suppress(RuntimeError, WebSocketDisconnect, OSError):
+                await websocket.close()
+
+    @app.websocket("/ws/terminal")
+    async def terminal(websocket: WebSocket, root: str):
+        if not same_origin(websocket) or root not in opened:
+            return await websocket.close(1008)
+        await websocket.accept()
+        await serve_terminal(websocket, root)
+
+    if (FRONTEND / "index.html").exists():
+        app.mount("/", StaticFiles(directory=FRONTEND, html=True), name="frontend")
+    else:
+
+        @app.get("/")
+        def welcome():
+            return {"setup": "请先在 frontend 运行 npm ci 和 npm run build，随后重启 HaoCode。"}
+
+    return app
 
 
-# Serve Vue frontend (production build)
-FRONTEND_DIR = Path(__file__).parent.parent.parent / "frontend" / "dist"
-if FRONTEND_DIR.exists():
-    app.mount("/assets", StaticFiles(directory=FRONTEND_DIR / "assets"), name="assets")
-
-    @app.get("/{full_path:path}")
-    async def serve_frontend(full_path: str):
-        file_path = FRONTEND_DIR / full_path
-        if file_path.exists() and file_path.is_file():
-            return FileResponse(file_path)
-        return FileResponse(FRONTEND_DIR / "index.html")
+app = create_app()

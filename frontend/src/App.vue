@@ -1,937 +1,688 @@
 <script setup lang="ts">
-import { ref, watch, onMounted } from 'vue'
-import NavRail from './components/NavRail.vue'
-import FileExplorer from './components/FileExplorer.vue'
-import CodeCanvas from './components/CodeCanvas.vue'
-import AIAgentPanel from './components/AIAgentPanel.vue'
-import StatusBar from './components/StatusBar.vue'
-import PPTEditor from './components/PPTEditor.vue'
-import type { SelectionContext } from './components/CodeCanvas.vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import {
+  ArrowUpRight,
+  BookOpen,
+  ChevronDown,
+  Files,
+  GitCompare,
+  ListChecks,
+  Maximize2,
+  Minimize2,
+  PanelLeft,
+  ScanSearch,
+  SquareTerminal,
+  X,
+} from 'lucide-vue-next'
+import Sidebar from './components/Sidebar.vue'
+import Dialogs from './components/Dialogs.vue'
+import Composer from './components/Composer.vue'
+import Transcript from './components/Transcript.vue'
+import { api, basename, busy, notice, project, report, toast } from './workbench'
+import type { Attachment, GitStatus, Options, Settings, Skill, Thread, Turn } from './workbench'
 
-// State
-const selectedFile = ref('')
-const activeFileContent = ref('')
-const selectionContext = ref<SelectionContext | null>(null)
-const selectedModel = ref('mimo-v2.5-pro')
-const wsConnected = ref(false)
-const agentStatus = ref<string>('idle')
-const showTerminal = ref(false)
-const activeNav = ref('project')
-const showSidebar = ref(false)
-const projectName = ref('ai-coding-agent')
-const projectRoot = ref('')
-const refreshKey = ref(0)  // 用于触发文件树刷新
-const showPPTEditor = ref(false)  // 是否显示 PPT 编辑器
-const pptGeneratedData = ref<any>(null)  // PPT 生成的数据
-// Menu bar state
-const activeMenu = ref<string | null>(null)
-const menuItems = [
+const WorkspacePanel = defineAsyncComponent(() => import('./components/WorkspacePanel.vue'))
+const TerminalPanel = defineAsyncComponent(() => import('./components/TerminalPanel.vue'))
+const GitPanel = defineAsyncComponent(() => import('./components/GitPanel.vue'))
+const editor = ref<InstanceType<typeof WorkspacePanel>>()
+const composer = ref<InstanceType<typeof Composer>>()
+type Modal = InstanceType<typeof Dialogs>['$props']['kind']
+const dialog = ref<Modal>()
+const selected = ref<Thread>()
+const compact = matchMedia('(max-width: 880px)')
+const small = ref(compact.matches)
+const sidebar = ref(!small.value)
+const panel = ref<'' | 'files' | 'git'>('')
+const editorLoaded = ref(false)
+const pendingFile = ref('')
+const expanded = ref(false)
+const dirty = ref(false)
+const term = ref(false)
+const termLoaded = ref(false)
+const termHeight = ref(255)
+const panelWidth = ref(540)
+const revision = ref(0)
+const settings = ref<Settings>()
+const failure = ref('')
+const git = ref<GitStatus>()
+const threads = ref<Thread[]>([])
+const current = ref('')
+const info = ref<Thread>()
+const turns = ref<Turn[]>([])
+type Queued = { id: string; message: string; mode: Options['mode'] }
+const queue = ref<Queued[]>([])
+const draft = ref('')
+const files = ref<Attachment[]>([])
+const skill = ref<Skill | null>(null)
+const sending = ref(false)
+const running = computed(() => busy(turns.value.at(-1)?.status))
+const full = computed(() => !!panel.value && (expanded.value || small.value))
+const options = ref<Options>({ provider: 'codex', model: '', mode: 'agent', effort: '' })
+const theme = ref(localStorage.getItem('hao:theme') || 'system')
+const dark = matchMedia('(prefers-color-scheme: dark)')
+const starts = [
   {
-    label: '文件', id: 'file',
-    items: [
-      { label: '新建文本文件', shortcut: 'Ctrl+N' },
-      { label: '新建文件...', shortcut: '' },
-      { label: '新建窗口', shortcut: 'Ctrl+Shift+N' },
-      'divider',
-      { label: '打开文件...', shortcut: 'Ctrl+O', action: () => openFile() },
-      { label: '打开文件夹...', shortcut: 'Ctrl+K Ctrl+O', action: () => openFolder() },
-      { label: '打开最近', shortcut: '' },
-      'divider',
-      { label: '保存', shortcut: 'Ctrl+S' },
-      { label: '另存为...', shortcut: 'Ctrl+Shift+S' },
-      { label: '全部保存', shortcut: 'Ctrl+K S' },
-      'divider',
-      { label: '设置', shortcut: '' },
-    ]
+    icon: BookOpen,
+    title: '了解项目',
+    text: '梳理架构与运行方式',
+    mode: 'ask',
+    prompt: '请带我了解这个项目的目录结构、技术栈、核心流程和本地启动方式。',
   },
   {
-    label: '编辑', id: 'edit',
-    items: [
-      { label: '撤销', shortcut: 'Ctrl+Z' },
-      { label: '重做', shortcut: 'Ctrl+Y' },
-      'divider',
-      { label: '剪切', shortcut: 'Ctrl+X' },
-      { label: '复制', shortcut: 'Ctrl+C' },
-      { label: '粘贴', shortcut: 'Ctrl+V' },
-      'divider',
-      { label: '查找', shortcut: 'Ctrl+F' },
-      { label: '替换', shortcut: 'Ctrl+H' },
-    ]
+    icon: ListChecks,
+    title: '制定计划',
+    text: '拆解需求与实现步骤',
+    mode: 'plan',
+    prompt: '请结合现有代码制定实施计划，列出影响范围和验收步骤。我的需求是',
   },
   {
-    label: '视图', id: 'view',
-    items: [
-      { label: '文件管理器', shortcut: 'Ctrl+Shift+E' },
-      { label: '终端', shortcut: 'Ctrl+`' },
-      'divider',
-      { label: '放大', shortcut: 'Ctrl+=' },
-      { label: '缩小', shortcut: 'Ctrl+-' },
-      { label: '重置缩放', shortcut: 'Ctrl+0' },
-    ]
+    icon: ScanSearch,
+    title: '审查变更',
+    text: '检查未提交的代码',
+    mode: 'review',
+    prompt: '审查当前工作区的 Git 变更，优先找出可能导致回归的问题，并指出缺失的测试。',
   },
-  { label: '跳转', id: 'goto', items: [{ label: '跳转到文件...', shortcut: 'Ctrl+P' }, { label: '跳转到符号...', shortcut: 'Ctrl+Shift+O' }] },
-  { label: '运行', id: 'run', items: [{ label: '运行助手', shortcut: 'Ctrl+Enter' }] },
-  { label: '终端', id: 'terminal', items: [{ label: '新建终端', shortcut: 'Ctrl+Shift+`' }] },
-  { label: '帮助', id: 'help', items: [{ label: '关于 HaoCode', shortcut: '' }, { label: '文档', shortcut: '' }] },
-]
-
-function openMenu(id: string) {
-  activeMenu.value = activeMenu.value === id ? null : id
+] as const
+function applyTheme() {
+  document.documentElement.dataset.theme =
+    theme.value === 'system' ? (dark.matches ? 'dark' : 'light') : theme.value
+  localStorage.setItem('hao:theme', theme.value)
 }
-
-function closeMenu() {
-  activeMenu.value = null
+watch(theme, applyTheme, { immediate: true })
+watch(
+  options,
+  (v) => {
+    if (settings.value) localStorage.setItem('hao:options', JSON.stringify(v))
+  },
+  { deep: true },
+)
+let generation = 0,
+  threadRequest = 0,
+  gitRequest = 0
+let socket: WebSocket | undefined
+let poll = 0
+const drafts = new Map<string, { draft: string; files: Attachment[]; skill: Skill | null }>()
+const draftKey = () => project.value + '\n' + current.value
+function stash() {
+  if (draft.value || files.value.length || skill.value)
+    drafts.set(draftKey(), { draft: draft.value, files: files.value, skill: skill.value })
+  else drafts.delete(draftKey())
 }
-
-// Panel resize (AI panel)
-const panelWidth = ref(380)
-const isResizing = ref(false)
-
-function onResizeStart(e: MouseEvent) {
-  isResizing.value = true
-  const startX = e.clientX
-  const startWidth = panelWidth.value
-  const onMove = (ev: MouseEvent) => {
-    const diff = startX - ev.clientX
-    panelWidth.value = Math.max(300, Math.min(700, startWidth + diff))
-  }
-  const onUp = () => {
-    isResizing.value = false
-    document.removeEventListener('mousemove', onMove)
-    document.removeEventListener('mouseup', onUp)
-  }
-  document.addEventListener('mousemove', onMove)
-  document.addEventListener('mouseup', onUp)
+function restore() {
+  const saved = drafts.get(draftKey())
+  draft.value = saved?.draft || ''
+  files.value = saved?.files || []
+  skill.value = saved?.skill || null
 }
-
-// Sidebar resize
-const sidebarWidth = ref(280)
-const sidebarResizing = ref(false)
-
-function onSidebarResizeStart(e: MouseEvent) {
-  sidebarResizing.value = true
-  const startX = e.clientX
-  const startWidth = sidebarWidth.value
-  const onMove = (ev: MouseEvent) => {
-    const diff = ev.clientX - startX
-    sidebarWidth.value = Math.max(200, Math.min(500, startWidth + diff))
-  }
-  const onUp = () => {
-    sidebarResizing.value = false
-    document.removeEventListener('mousemove', onMove)
-    document.removeEventListener('mouseup', onUp)
-  }
-  document.addEventListener('mousemove', onMove)
-  document.addEventListener('mouseup', onUp)
+function openDialog(kind: Modal, t?: Thread) {
+  selected.value = t
+  dialog.value = kind
 }
-
-// File selection
-function onFileSelect(path: string) {
-  selectedFile.value = path
+function disconnect() {
+  generation++
+  socket?.close()
+  socket = undefined
 }
-
-// Fetch file content when selected file changes
-watch(selectedFile, async (path) => {
-  if (!path) { activeFileContent.value = ''; return }
+async function refreshThreads() {
+  const root = project.value
+  const seq = ++threadRequest
   try {
-    const res = await fetch(`/api/file?path=${encodeURIComponent(path)}`)
-    const data = await res.json()
-    activeFileContent.value = data.content ?? ''
+    const data = await api<Thread[]>('threads')
+    if (seq !== threadRequest || root !== project.value) return
+    const finished = data.some(
+      (t) => !busy(t.status) && threads.value.some((old) => old.id === t.id && busy(old.status)),
+    )
+    threads.value = data
+    if (finished) changed()
+    const latest = data.find((t) => t.id === current.value)
+    if (!latest && current.value && !sending.value) newChat()
+    if (latest) {
+      const updated = latest.updated !== (info.value?.updated || 0)
+      info.value = latest
+      if (!socket && (busy(latest.status) || running.value || updated)) await select(latest.id, true)
+    }
+  } catch (e) {
+    report(e)
+  }
+}
+async function refreshConfig() {
+  settings.value = await api<Settings>('config')
+}
+async function refreshGit() {
+  const seq = ++gitRequest
+  try {
+    const data = await api<GitStatus>('git/status')
+    if (seq === gitRequest) git.value = data
   } catch {
-    activeFileContent.value = ''
+    if (seq === gitRequest) git.value = undefined
+  }
+}
+function changed() {
+  revision.value++
+  refreshGit()
+}
+function newChat() {
+  stash()
+  disconnect()
+  info.value = undefined
+  turns.value = []
+  queue.value = []
+  current.value = ''
+  localStorage.removeItem('hao:thread:' + project.value)
+  restore()
+  dialog.value = undefined
+  if (small.value) sidebar.value = false
+  expanded.value = false
+  nextTick(() => composer.value?.focus())
+}
+async function openProject(path: string) {
+  if (!path || sending.value) return
+  if (path === project.value) {
+    dialog.value = undefined
+    return
+  }
+  if (editor.value?.hasUnsaved()) {
+    dialog.value = undefined
+    showPanel('files')
+    return toast('请先保存或关闭未保存的文件')
+  }
+  try {
+    const data = await api<{ project_root: string }>('project/open', { path })
+    stash()
+    disconnect()
+    current.value = ''
+    project.value = data.project_root
+    localStorage.setItem('hao:project', project.value)
+    editorLoaded.value = term.value = termLoaded.value = dirty.value = expanded.value = false
+    panel.value = ''
+    threads.value = []
+    info.value = git.value = undefined
+    turns.value = []
+    queue.value = []
+    restore()
+    dialog.value = undefined
+    if (small.value) sidebar.value = false
+    await Promise.all([refreshConfig(), refreshThreads(), refreshGit()])
+  } catch (e) {
+    report(e)
+  }
+}
+async function boot() {
+  failure.value = ''
+  try {
+    project.value = ''
+    const data = await api<Settings>('config')
+    project.value = data.project_root
+    const stored = localStorage.getItem('hao:options')
+    if (stored) {
+      try {
+        const parsed = JSON.parse(stored)
+        if (parsed.provider in data.models) options.value = parsed
+      } catch {
+        localStorage.removeItem('hao:options')
+      }
+    } else options.value = { ...options.value, provider: data.provider, model: data.model }
+    settings.value = data
+    const prev = localStorage.getItem('hao:project')
+    if (prev && data.projects.includes(prev) && prev !== project.value) await openProject(prev)
+    if (project.value === data.project_root) await Promise.all([refreshThreads(), refreshGit()])
+    const last = localStorage.getItem('hao:thread:' + project.value)
+    if (last && threads.value.some((t) => t.id === last)) await select(last)
+    clearInterval(poll)
+    poll = window.setInterval(() => {
+      if (!document.hidden) refreshThreads()
+    }, 4000)
+  } catch (e) {
+    failure.value = '本地服务连接失败。请确认 HaoCode 后端已启动。' + String(e)
+  }
+}
+function subscribe(id: string, version: number) {
+  const ws = new WebSocket(
+    (location.protocol === 'https:' ? 'wss://' : 'ws://') +
+      location.host +
+      '/ws/chat?' +
+      new URLSearchParams({ root: project.value, thread: id }),
+  )
+  socket = ws
+  ws.onmessage = (event) => {
+    if (version !== generation) return
+    const data = JSON.parse(event.data)
+    if (data.type === 'queue') queue.value = data.queue
+    if (data.type === 'history') turns.value = data.turns
+    if (data.type !== 'turn') return
+    const t: Turn = data.turn
+    const last = turns.value.at(-1)
+    if (last?.id === t.id) turns.value[turns.value.length - 1] = t
+    else turns.value.push(t)
+    if (!busy(t.status)) {
+      changed()
+      refreshThreads()
+    }
+  }
+  ws.onclose = () => {
+    if (ws !== socket || version !== generation) return
+    socket = undefined
+    if (running.value)
+      window.setTimeout(() => {
+        if (generation === version) select(id, true)
+      }, 1600)
+  }
+}
+async function select(id: string, background = false) {
+  disconnect()
+  const version = generation
+  try {
+    const data = await api<Thread & { turns: Turn[]; queue: Queued[] }>('threads/' + id)
+    if (version !== generation) return
+    if (current.value !== id) {
+      stash()
+      current.value = id
+      localStorage.setItem('hao:thread:' + project.value, id)
+      restore()
+    }
+    info.value = data
+    turns.value = data.turns
+    queue.value = data.queue
+    if (!background) {
+      dialog.value = undefined
+      if (small.value) sidebar.value = false
+      expanded.value = false
+    }
+    if (running.value) subscribe(id, version)
+  } catch (e) {
+    report(e)
+  }
+}
+async function update(id: string, data: Partial<Thread>) {
+  try {
+    await api('threads/' + id, data, 'PATCH')
+    dialog.value = undefined
+    if (current.value === id && data.archived) newChat()
+    await refreshThreads()
+  } catch (e) {
+    report(e)
+  }
+}
+async function remove(id: string) {
+  try {
+    await api('threads/' + id, undefined, 'DELETE')
+    if (current.value === id) newChat()
+    drafts.delete(project.value + '\n' + id)
+    dialog.value = undefined
+    await refreshThreads()
+  } catch (e) {
+    report(e)
+  }
+}
+async function fork(through = '', key = current.value) {
+  try {
+    const { id } = await api('threads/' + key + '/fork?through=' + through, {})
+    await select(id)
+    refreshThreads()
+  } catch (e) {
+    report(e)
+  }
+}
+async function dequeue(id: string) {
+  const key = current.value
+  try {
+    const list = await api<Queued[]>('threads/' + key + '/queue/' + id, undefined, 'DELETE')
+    if (current.value === key) queue.value = list
+  } catch (e) {
+    report(e)
+  }
+}
+async function send() {
+  if (!draft.value.trim() || sending.value) return
+  if (!settings.value?.ready[options.value.provider]) {
+    openDialog('settings')
+    return toast('请先配置所选模型服务')
+  }
+  sending.value = true
+  const key = draftKey()
+  try {
+    const message = draft.value.trim()
+    const spec = { ...options.value, message, attachments: files.value, skill: skill.value?.path || '' }
+    if (running.value) {
+      const queued = await api<Queued[]>('threads/' + current.value + '/queue', spec)
+      if (key === draftKey()) {
+        queue.value = queued
+        if (draft.value.trim() === message) draft.value = ''
+        files.value = []
+        skill.value = null
+      }
+      return
+    }
+    const { id } = await api('run?thread=' + current.value, spec)
+    if (draftKey() === key) {
+      if (draft.value.trim() === message) draft.value = ''
+      files.value = []
+      skill.value = null
+      await select(id)
+    }
+    await refreshThreads()
+    if (!running.value) changed()
+  } catch (e) {
+    report(e)
+  } finally {
+    sending.value = false
+  }
+}
+async function respond(id?: string, allow?: boolean) {
+  try {
+    const key = current.value
+    await api('threads/' + key + (id ? '/approve' : '/cancel'), id ? { id, allow } : {})
+    if (key === current.value && !socket) await select(key, true)
+  } catch (e) {
+    report(e)
+  }
+}
+function edit(turn: Turn) {
+  draft.value = turn.message
+  options.value = { provider: turn.provider, model: turn.model, mode: turn.mode, effort: turn.effort }
+  if (turn.attachments.length || turn.skill) toast('请重新确认要附加的文件或技能')
+  composer.value?.focus()
+}
+function retry(turn: Turn) {
+  if (running.value || draft.value) return toast('请先处理当前任务或草稿')
+  edit(turn)
+  if (!turn.attachments.length && !turn.skill) send()
+}
+function implement() {
+  if (draft.value) return toast('请先处理当前草稿')
+  if (files.value.length || skill.value) return toast('请先确认已附加的文件和技能')
+  options.value.mode = 'agent'
+  draft.value = '请按上面的计划实施，完成后运行相关测试并报告结果。'
+  send()
+}
+function showPanel(id: 'files' | 'git') {
+  if (id === 'files') editorLoaded.value = true
+  panel.value = id
+}
+function togglePanel(id: 'files' | 'git') {
+  if (panel.value === id) {
+    panel.value = ''
+    expanded.value = false
+  } else showPanel(id)
+}
+function terminal() {
+  termLoaded.value = true
+  term.value = !term.value
+}
+function attach(file: Attachment) {
+  const content = file.selectedCode || file.content
+  if (content.length > 120000) return toast('文件过长，请选取代码片段')
+  files.value = [...files.value, { ...file, content }]
+  expanded.value = false
+  if (small.value) panel.value = ''
+  composer.value?.focus()
+}
+function openFile(path: string) {
+  showPanel('files')
+  if (editor.value) editor.value.openFile(path)
+  else pendingFile.value = path
+}
+watch(editor, (e) => {
+  if (e && pendingFile.value) {
+    e.openFile(pendingFile.value)
+    pendingFile.value = ''
   }
 })
-
-// Terminal
-function toggleTerminal() {
-  showTerminal.value = !showTerminal.value
-}
-
-// Open Folder / Switch Project
-async function openFolder() {
-  closeMenu()
-
-  // 方案1: 尝试使用 pywebview 原生对话框
-  const pywebview = (window as any).pywebview
-  if (pywebview?.api?.open_folder_dialog) {
-    try {
-      const result = await pywebview.api.open_folder_dialog()
-      if (result) {
-        await switchProject(result)
-      }
-      return
-    } catch (e) {
-      console.warn('[pywebview] 文件对话框失败，回退到输入框', e)
-    }
+function resize(e: PointerEvent, vertical = false) {
+  e.preventDefault()
+  const move = (ev: PointerEvent) => {
+    if (vertical) termHeight.value = Math.min(innerHeight * 0.65, Math.max(145, innerHeight - ev.clientY))
+    else panelWidth.value = Math.max(350, Math.min(innerWidth * 0.72, innerWidth - ev.clientX))
   }
-
-  // 方案2: 使用输入框（浏览器模式回退）
-  const path = prompt('请输入项目路径：', projectRoot.value || 'E:\\python-pro\\HaoCode')
-  if (path) {
-    await switchProject(path)
-  }
-}
-
-async function openFile() {
-  closeMenu()
-
-  // 方案1: 尝试使用 pywebview 原生对话框
-  const pywebview = (window as any).pywebview
-  if (pywebview?.api?.open_file_dialog) {
-    try {
-      const result = await pywebview.api.open_file_dialog()
-      if (result) {
-        // 将绝对路径转换为相对路径
-        const relativePath = await getRelativePath(result)
-        if (relativePath) {
-          onFileSelect(relativePath)
-        }
-      }
-      return
-    } catch (e) {
-      console.warn('[pywebview] 文件对话框失败', e)
-    }
-  }
-
-  // 方案2: 使用输入框
-  const path = prompt('请输入文件路径：')
-  if (path) {
-    const relativePath = await getRelativePath(path)
-    if (relativePath) {
-      onFileSelect(relativePath)
-    }
-  }
-}
-
-async function getRelativePath(absolutePath: string): Promise<string | null> {
-  try {
-    const res = await fetch('/api/config')
-    const data = await res.json()
-    const root = data.project_root as string
-    // 简单的路径处理
-    if (absolutePath.startsWith(root)) {
-      return absolutePath.slice(root.length).replace(/^[/\\]/, '').replace(/\\/g, '/')
-    }
-    return absolutePath
-  } catch {
-    return absolutePath
-  }
-}
-
-async function switchProject(path: string) {
-  try {
-    const res = await fetch('/api/project/open', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path })
-    })
-    const data = await res.json()
-
-    if (data.error) {
-      alert(data.error)
-      return
-    }
-
-    // 更新项目信息
-    projectName.value = data.project_name
-    projectRoot.value = data.project_root
-
-    // 清空当前选中的文件
-    selectedFile.value = ''
-    activeFileContent.value = ''
-
-    // 触发文件树刷新
-    refreshKey.value++
-
-    console.log('[App] 项目已切换到:', data.project_root)
-  } catch (e) {
-    console.error('[App] 切换项目失败:', e)
-    alert('切换项目失败')
-  }
-}
-
-// PPT 生成完成回调
-function onPPTGenerated(pptData: any) {
-  console.log('[App] PPT 已生成，显示 PPT 预览')
-  pptGeneratedData.value = pptData
-  showPPTEditor.value = true
-}
-
-// WebSocket check & 初始化
-onMounted(async () => {
-  const ws = new WebSocket(`ws://${window.location.host}/ws/chat`)
-  ws.onopen = () => { wsConnected.value = true; ws.close() }
-  ws.onerror = () => { wsConnected.value = false }
-
-  // 获取初始项目信息
-  try {
-    const res = await fetch('/api/config')
-    const data = await res.json()
-    projectRoot.value = data.project_root
-    projectName.value = data.project_root.split(/[/\\]/).pop() || 'ai-coding-agent'
-  } catch (e) {
-    console.warn('[App] 获取配置失败:', e)
-  }
-
-  // Keyboard shortcuts
-  document.addEventListener('keydown', (e) => {
-    if (e.ctrlKey && e.key === '`') {
-      e.preventDefault()
-      toggleTerminal()
-    }
+  window.addEventListener('pointermove', move)
+  window.addEventListener('pointerup', () => window.removeEventListener('pointermove', move), {
+    once: true,
   })
+}
+function onWidth() {
+  small.value = compact.matches
+  sidebar.value = !small.value
+}
+function shortcuts(e: KeyboardEvent) {
+  if (dialog.value || e.defaultPrevented) return
+  if (e.target instanceof Element && e.target.closest('.xterm, .monaco-editor') && e.code !== 'Backquote')
+    return
+  if (e.key === 'Escape' && small.value) sidebar.value = false
+  if (!e.ctrlKey && !e.metaKey) return
+  const key = e.key.toLowerCase()
+  if (key === 'k') openDialog('search')
+  else if (key === 'n') newChat()
+  else if (key === 'b') sidebar.value = !sidebar.value
+  else if (key === 'o') openDialog('project')
+  else if (key === 'p') showPanel('files')
+  else if (e.code === 'Backquote') terminal()
+  else return
+  e.preventDefault()
+}
+function focus() {
+  if (settings.value) {
+    refreshThreads()
+    refreshGit()
+  }
+}
+onMounted(() => {
+  dark.addEventListener('change', applyTheme)
+  compact.addEventListener('change', onWidth)
+  window.addEventListener('keydown', shortcuts)
+  window.addEventListener('focus', focus)
+  boot()
+})
+onBeforeUnmount(() => {
+  disconnect()
+  clearInterval(poll)
+  dark.removeEventListener('change', applyTheme)
+  compact.removeEventListener('change', onWidth)
+  window.removeEventListener('keydown', shortcuts)
+  window.removeEventListener('focus', focus)
 })
 </script>
 
 <template>
-  <div class="app-shell">
-    <!-- Top Control Bar -->
-    <header class="control-bar">
-      <div class="control-bar-left">
-        <!-- Brand Logo -->
-        <div class="brand">
-          <svg class="brand-logo" viewBox="0 0 28 28" fill="none">
-            <circle cx="14" cy="14" r="12" stroke="#B8D4E3" stroke-width="1.5" fill="none"/>
-            <path d="M9 14c0-3 2-5 5-5s5 2 5 5-2 5-5 5" stroke="#D8C8E8" stroke-width="1.5" fill="none" stroke-linecap="round"/>
-            <circle cx="14" cy="14" r="2" fill="#B8D4E3"/>
-            <path d="M14 8V6M14 22v-2M8 14H6M22 14h-2" stroke="#D8DEE6" stroke-width="1"/>
-          </svg>
-          <span class="brand-name">HaoCode</span>
-        </div>
-
-        <!-- Project Name (动态显示) -->
-        <div class="project-tag" @click="openFolder" title="点击切换项目">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6D7588" stroke-width="1.5">
-            <path d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"/>
-          </svg>
-          <span>{{ projectName }}</span>
-        </div>
-      </div>
-
-      <div class="control-bar-center">
-        <!-- Model Selector (frosted glass) -->
-        <div class="model-select-wrap">
-          <a-select
-            v-model="selectedModel"
-            size="small"
-            :style="{ width: '170px' }"
-            :border="false"
-            class="model-select"
-          >
-            <a-option value="mimo-v2.5-pro">MiMo-v2.5-Pro</a-option>
-            <a-option value="mimo-v2.5">MiMo-v2.5</a-option>
-            <a-option value="gpt-4o">GPT-4o</a-option>
-            <a-option value="claude-sonnet">Claude Sonnet</a-option>
-          </a-select>
-        </div>
-
-        <!-- Status (dot only) -->
-        <div class="status-dot-only" :title="wsConnected ? 'Connected' : 'Offline'">
-          <span class="status-dot" :class="wsConnected ? 'online' : 'offline'"></span>
-        </div>
-      </div>
-
-      <div class="control-bar-right">
-        <button class="control-btn" title="Save Snapshot">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-            <path d="M5 5a2 2 0 012-2h10a2 2 0 012 2v16l-7-3.5L5 21V5z"/>
-          </svg>
-        </button>
-        <div class="btn-divider"></div>
-        <button class="control-btn" title="Share">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-            <path d="M4 12v8a2 2 0 002 2h12a2 2 0 002-2v-8M16 6l-4-4-4 4M12 2v13"/>
-          </svg>
-        </button>
-        <button class="control-btn" title="Focus Mode">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-            <path d="M8 3H5a2 2 0 00-2 2v3m18 0V5a2 2 0 00-2-2h-3m0 18h3a2 2 0 002-2v-3M3 16v3a2 2 0 002 2h3"/>
-          </svg>
-        </button>
-      </div>
-    </header>
-
-    <!-- Menu Bar -->
-    <div class="menu-bar" @mouseleave="closeMenu">
-      <div
-        v-for="menu in menuItems"
-        :key="menu.id"
-        class="menu-bar-item"
-        :class="{ active: activeMenu === menu.id }"
-        @mouseenter="activeMenu ? (activeMenu = menu.id) : null"
-        @click="openMenu(menu.id)"
-      >
-        <span class="menu-bar-label">{{ menu.label }}</span>
-        <!-- Dropdown -->
-        <Transition name="menu">
-          <div v-if="activeMenu === menu.id" class="menu-dropdown">
-            <template v-for="(item, i) in menu.items" :key="i">
-              <div v-if="item === 'divider'" class="menu-sep"></div>
-              <div v-else class="menu-dropdown-item" @click="(item as any).action ? (item as any).action() : closeMenu()">
-                <span>{{ (item as any).label }}</span>
-                <span class="menu-shortcut" v-if="(item as any).shortcut">{{ (item as any).shortcut }}</span>
-              </div>
-            </template>
-          </div>
-        </Transition>
-      </div>
-    </div>
-
-    <!-- Main Content -->
-    <main class="main-content">
-      <!-- Left: Nav Rail + Sidebar -->
-      <div class="nav-sidebar-area">
-        <NavRail
-          v-model:active="activeNav"
-          v-model:show-sidebar="showSidebar"
-        />
-
-        <!-- Sidebar Panel -->
-        <Transition name="sidebar">
-          <div v-if="showSidebar" class="sidebar-panel" :style="{ width: sidebarWidth + 'px' }">
-            <!-- Explorer -->
-            <div v-if="activeNav === 'project'" class="sidebar-content">
-              <div class="sidebar-header">Explorer</div>
-              <FileExplorer @select="onFileSelect" :refresh-key="refreshKey" />
-            </div>
-
-            <!-- Search -->
-            <div v-else-if="activeNav === 'search'" class="sidebar-content">
-              <div class="sidebar-header">Search</div>
-              <div style="padding: 12px">
-                <input class="search-input" placeholder="Search files..." />
-              </div>
-            </div>
-
-            <!-- Memory -->
-            <div v-else-if="activeNav === 'memory'" class="sidebar-content">
-              <div class="sidebar-header">Agent Memory</div>
-              <div class="sidebar-empty">No memories yet</div>
-            </div>
-
-            <!-- Tools -->
-            <div v-else-if="activeNav === 'tools'" class="sidebar-content">
-              <div class="sidebar-header">Tool Calls</div>
-              <div class="sidebar-empty">No tool calls yet</div>
-            </div>
-
-            <!-- Tests -->
-            <div v-else-if="activeNav === 'tests'" class="sidebar-content">
-              <div class="sidebar-header">Test Snapshots</div>
-              <div class="sidebar-empty">No snapshots yet</div>
-            </div>
-
-            <!-- PPT Editor - 已移至主内容区 -->
-
-            <!-- Settings -->
-            <div v-else-if="activeNav === 'settings'" class="sidebar-content">
-              <div class="sidebar-header">Settings</div>
-              <div class="sidebar-empty">Settings coming soon</div>
-            </div>
-          </div>
-        </Transition>
-
-        <!-- Sidebar resize handle -->
-        <div
-          v-if="showSidebar"
-          class="sidebar-resize-handle"
-          @mousedown="onSidebarResizeStart"
-        ></div>
-      </div>
-
-      <!-- Center: Code Canvas or PPT Editor -->
-      <div class="canvas-area" :class="{ 'ppt-mode': showPPTEditor }">
-        <PPTEditor v-if="showPPTEditor" :ppt-data="pptGeneratedData" />
-        <CodeCanvas
-          v-else
-          :file-path="selectedFile"
-          @status="agentStatus = $event"
-          @selection-change="selectionContext = $event"
-        />
-      </div>
-
-      <!-- Resize Handle -->
-      <div
-        class="resize-handle"
-        @mousedown="onResizeStart"
-      ></div>
-
-      <!-- Right: AI Agent Panel -->
-      <div :style="{ width: panelWidth + 'px', flexShrink: 0 }" class="ai-panel-wrap">
-        <AIAgentPanel
-          v-model:model="selectedModel"
-          :ws-connected="wsConnected"
-          :active-file="selectedFile"
-          :active-file-content="activeFileContent"
-          :selection-context="selectionContext"
-          @status="agentStatus = $event"
-          @open-file="selectedFile = $event"
-          @clear-context="selectionContext = null; selectedFile = ''"
-          @ppt-generated="onPPTGenerated"
-        />
-      </div>
-    </main>
-
-    <!-- Bottom: Status Bar + Hidden Terminal -->
-    <StatusBar
-      :status="agentStatus"
-      :ws-connected="wsConnected"
-      :show-terminal="showTerminal"
-      @toggle-terminal="toggleTerminal"
+  <div v-if="!settings" class="boot">
+    {{ failure || '正在打开 HaoCode…' }}<button v-if="failure" class="outline" @click="boot">重试</button>
+  </div>
+  <div v-else class="shell">
+    <div v-if="small && sidebar" class="mobile-shade" @click="sidebar = false"></div>
+    <Sidebar
+      v-if="sidebar"
+      :threads="threads"
+      :current="current"
+      :projects="settings.projects"
+      @new="newChat"
+      @hide="sidebar = false"
+      @select="select"
+      @open="openProject"
+      @dialog="openDialog"
+      @update="update"
+      @fork="fork"
     />
+    <main>
+      <header class="toolbar">
+        <button v-if="!sidebar" class="icon" title="展开侧栏" @click="sidebar = true"><PanelLeft /></button>
+        <button class="title-button" title="切换项目" @click="openDialog('project')">
+          <span class="ellipsis">{{ basename(project) }}</span
+          ><ChevronDown class="down" />
+        </button>
+        <span class="separator">/</span
+        ><span class="title-text ellipsis">{{ info?.title || '新建会话' }}</span>
+        <div class="spacer"></div>
+        <button
+          class="tool"
+          :class="{ on: panel === 'files' }"
+          title="文件与编辑器 · Ctrl P"
+          @click="togglePanel('files')"
+        >
+          <Files /><span>文件{{ dirty ? ' •' : '' }}</span>
+        </button>
+        <button
+          class="tool"
+          :class="{ on: panel === 'git' }"
+          title="Git 分支与变更"
+          @click="togglePanel('git')"
+        >
+          <GitCompare /><span>变更</span><small v-if="git?.files.length">{{ git.files.length }}</small>
+        </button>
+        <i></i>
+        <button class="icon" :class="{ on: term }" title="终端 · Ctrl &#96;" @click="terminal">
+          <SquareTerminal />
+        </button>
+      </header>
+      <div class="work">
+        <section v-show="!full" class="chat" :class="{ home: !current }">
+          <Transcript
+            v-if="current"
+            :turns="turns"
+            :thread="current"
+            :archived="!!info?.archived"
+            @answer="respond"
+            @fork="fork"
+            @edit="edit"
+            @retry="retry"
+            @implement="implement"
+          />
+          <div class="column compose-area">
+            <div v-if="!current" class="intro">
+              <svg class="hero-mark" viewBox="0 0 64 52" fill="none" aria-hidden="true">
+                <path
+                  d="M19 11 5 26l14 15m26-30 14 15-14 15"
+                  stroke="currentColor"
+                  stroke-width="5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+                <path d="M37 5 27 47" stroke="var(--accent)" stroke-width="5" stroke-linecap="round" />
+              </svg>
+              <h1>今天想做点什么？</h1>
+            </div>
+            <div v-if="queue.length" class="pending">
+              <div v-for="item in queue" :key="item.id" class="row">
+                <span>排队中</span
+                ><span class="grow ellipsis" :title="item.message">{{ item.message }}</span>
+                <button class="icon" title="取消排队" @click="dequeue(item.id)"><X /></button>
+              </div>
+            </div>
+            <div v-if="info?.archived" class="archived row">
+              此会话已归档<button class="outline" @click="update(current, { archived: 0 })">
+                恢复会话
+              </button>
+            </div>
+            <Composer
+              v-else
+              ref="composer"
+              v-model:options="options"
+              v-model:draft="draft"
+              v-model:files="files"
+              v-model:skill="skill"
+              :settings="settings"
+              :branch="git?.branch || ''"
+              :running="running"
+              :sending="sending"
+              :home="!current"
+              @send="send"
+              @stop="respond()"
+              @settings="openDialog('settings')"
+              @project="openDialog('project')"
+              @git="togglePanel('git')"
+              @skills="openDialog('skills')"
+            />
+            <div v-if="!current" class="starters">
+              <button
+                v-for="s of starts"
+                :key="s.mode"
+                @click="
+                  () => {
+                    if (!draft) {
+                      options.mode = s.mode
+                      draft = s.prompt
+                      composer?.focus()
+                    } else toast('请先处理当前草稿')
+                  }
+                "
+              >
+                <component :is="s.icon" /><span
+                  >{{ s.title }}<small>{{ s.text }}</small></span
+                ><ArrowUpRight class="end" />
+              </button>
+            </div>
+          </div>
+        </section>
+        <section v-show="panel" class="side-panel" :class="{ full }" :style="{ width: panelWidth + 'px' }">
+          <div v-if="!full" class="drag-x" @pointerdown="resize"></div>
+          <div class="panel-head row">
+            <button :class="{ on: panel === 'files' }" @click="showPanel('files')">文件</button
+            ><button :class="{ on: panel === 'git' }" @click="showPanel('git')">Git 变更</button>
+            <div class="spacer"></div>
+            <button v-if="!small" class="icon" title="切换面板大小" @click="expanded = !expanded">
+              <Minimize2 v-if="expanded" /><Maximize2 v-else />
+            </button>
+            <button
+              class="icon"
+              title="关闭面板"
+              @click="
+                () => {
+                  panel = ''
+                  expanded = false
+                }
+              "
+            >
+              <X />
+            </button>
+          </div>
+          <WorkspacePanel
+            v-if="editorLoaded"
+            v-show="panel === 'files'"
+            :key="project"
+            ref="editor"
+            :root="project"
+            :revision="revision"
+            @attach="attach"
+            @changed="changed"
+            @dirty="dirty = $event"
+          />
+          <GitPanel
+            v-if="panel === 'git'"
+            :root="project"
+            :revision="revision"
+            :can-switch="!dirty && !threads.some((t) => busy(t.status))"
+            @changed="changed"
+            @open-file="openFile"
+            @open-project="openProject"
+          />
+        </section>
+      </div>
+      <section v-if="termLoaded" v-show="term" class="term" :style="{ height: termHeight + 'px' }">
+        <div class="drag-y" @pointerdown="resize($event, true)"></div>
+        <TerminalPanel :key="project" :root="project" @changed="changed" />
+        <button class="icon close-term" title="隐藏终端" @click="term = false"><X /></button>
+      </section>
+    </main>
+    <Dialogs
+      v-if="dialog"
+      :key="dialog"
+      v-model:options="options"
+      v-model:theme="theme"
+      :kind="dialog"
+      :settings="settings"
+      :selected="selected"
+      @close="dialog = undefined"
+      @refresh="refreshConfig"
+      @open-project="openProject"
+      @thread="select"
+      @skill="
+        ($event) => {
+          skill = $event
+          dialog = undefined
+          composer?.focus()
+        }
+      "
+      @update="update"
+      @remove="remove"
+    />
+    <div v-if="notice && !dialog" role="status" class="toast">{{ notice }}</div>
   </div>
 </template>
-
-<style>
-@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap');
-
-:root {
-  /* Color System */
-  --bg-primary: #F7F9FC;
-  --bg-secondary: #EDEFF4;
-  --bg-panel: #FFFFFF;
-  --bg-panel-alt: #F4F6FA;
-  --accent: #B8D4E3;
-  --accent-light: #D6E8F2;
-  --accent-glow: rgba(184, 212, 227, 0.3);
-  --accent-purple: #D8C8E8;
-  --text-primary: #2E3440;
-  --text-secondary: #6D7588;
-  --text-muted: #9BA3B5;
-  --border: #D8DEE6;
-  --border-light: #E8ECF0;
-  --shadow-sm: 0 1px 3px rgba(0,0,0,0.04), 0 1px 2px rgba(0,0,0,0.02);
-  --shadow-md: 0 4px 12px rgba(0,0,0,0.05), 0 2px 4px rgba(0,0,0,0.03);
-  --shadow-lg: 0 8px 24px rgba(0,0,0,0.06), 0 4px 8px rgba(0,0,0,0.04);
-  --radius: 10px;
-  --radius-lg: 14px;
-  --radius-xl: 18px;
-}
-
-* {
-  margin: 0;
-  padding: 0;
-  box-sizing: border-box;
-}
-
-html, body, #app {
-  height: 100%;
-  overflow: hidden;
-}
-
-body {
-  font-family: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, sans-serif;
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  -webkit-font-smoothing: antialiased;
-}
-
-/* Arco Design Overrides */
-.arco-select-view {
-  background: var(--bg-panel) !important;
-  border: 1px solid var(--border-light) !important;
-  border-radius: var(--radius) !important;
-  color: var(--text-primary) !important;
-}
-.arco-select-view-value {
-  color: var(--text-primary) !important;
-  font-weight: 500 !important;
-}
-.arco-select-dropdown {
-  background: var(--bg-panel) !important;
-  border: 1px solid var(--border-light) !important;
-  border-radius: var(--radius) !important;
-  box-shadow: var(--shadow-lg) !important;
-}
-.arco-select-option {
-  color: var(--text-primary) !important;
-}
-.arco-select-option:hover {
-  background: var(--bg-panel-alt) !important;
-}
-.arco-select-option-active {
-  background: var(--accent-light) !important;
-  color: var(--text-primary) !important;
-}
-
-/* Scrollbar */
-::-webkit-scrollbar { width: 5px; height: 5px; }
-::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
-::-webkit-scrollbar-thumb:hover { background: var(--text-muted); }
-</style>
-
-<style scoped>
-.app-shell {
-  display: flex;
-  flex-direction: column;
-  height: 100vh;
-  background: var(--bg-primary);
-}
-
-/* Control Bar */
-.control-bar {
-  height: 44px;
-  background: rgba(255, 255, 255, 0.85);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border-bottom: 1px solid var(--border-light);
-  display: flex;
-  align-items: center;
-  padding: 0 20px;
-  flex-shrink: 0;
-  z-index: 10;
-}
-
-.control-bar-left {
-  display: flex;
-  align-items: center;
-  gap: 20px;
-}
-
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.brand-logo {
-  width: 24px;
-  height: 24px;
-}
-
-.brand-name {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-primary);
-  letter-spacing: -0.3px;
-}
-
-.project-tag {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--text-secondary);
-  background: var(--bg-panel-alt);
-  padding: 5px 12px;
-  border-radius: 8px;
-  cursor: pointer;
-  transition: all 0.2s;
-  user-select: none;
-}
-
-.project-tag:hover {
-  background: var(--accent-glow);
-  color: var(--text-primary);
-}
-
-.project-tag:active {
-  transform: scale(0.98);
-}
-
-.control-bar-center {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-}
-
-.model-select-wrap {
-  background: rgba(255, 255, 255, 0.6);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  border: 1px solid var(--border-light);
-  border-radius: 10px;
-  padding: 2px 4px;
-}
-
-.model-select {
-  width: 170px;
-}
-
-.status-dot-only {
-  display: flex;
-  align-items: center;
-  cursor: default;
-}
-
-.status-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-}
-
-.status-dot.online {
-  background: #4ADE80;
-  box-shadow: 0 0 8px rgba(74, 222, 128, 0.35);
-}
-
-.status-dot.offline {
-  background: #F87171;
-}
-
-.control-bar-right {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.btn-divider {
-  width: 1px;
-  height: 16px;
-  background: var(--border-light);
-  margin: 0 4px;
-}
-
-.control-btn {
-  width: 32px;
-  height: 32px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  background: none;
-  color: var(--text-muted);
-  cursor: pointer;
-  border-radius: 8px;
-  transition: all 0.2s;
-}
-
-.control-btn:hover {
-  background: rgba(148, 189, 219, 0.12);
-  color: var(--text-secondary);
-}
-
-/* Menu Bar */
-.menu-bar {
-  height: 28px;
-  background: #FFFFFF;
-  border-bottom: 1px solid #E0E0E0;
-  display: flex;
-  align-items: center;
-  padding: 0 4px;
-  flex-shrink: 0;
-  z-index: 15;
-}
-
-.menu-bar-item {
-  position: relative;
-  padding: 3px 10px;
-  font-size: 12px;
-  color: #2E3440;
-  cursor: pointer;
-  border-radius: 4px;
-  transition: background 0.1s;
-}
-
-.menu-bar-item:hover,
-.menu-bar-item.active {
-  background: #E8ECF0;
-}
-
-.menu-bar-label {
-  font-weight: 400;
-}
-
-.menu-dropdown {
-  position: absolute;
-  top: 100%;
-  left: 0;
-  min-width: 220px;
-  background: #FFFFFF;
-  border: 1px solid #E0E0E0;
-  border-radius: 6px;
-  box-shadow: 0 4px 16px rgba(0,0,0,0.1);
-  padding: 4px 0;
-  z-index: 100;
-}
-
-.menu-dropdown-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 5px 14px;
-  font-size: 12px;
-  color: #2E3440;
-  cursor: pointer;
-  transition: background 0.1s;
-}
-
-.menu-dropdown-item:hover {
-  background: #E8F4F8;
-}
-
-.menu-shortcut {
-  color: #9BA3B5;
-  font-size: 11px;
-  margin-left: 24px;
-}
-
-.menu-sep {
-  height: 1px;
-  background: #E8ECF0;
-  margin: 3px 0;
-}
-
-/* Menu transition */
-.menu-enter-active { transition: opacity 0.1s ease, transform 0.1s ease; }
-.menu-leave-active { transition: opacity 0.08s ease, transform 0.08s ease; }
-.menu-enter-from, .menu-leave-to { opacity: 0; transform: translateY(-2px); }
-
-/* Main Content */
-.main-content {
-  flex: 1;
-  display: flex;
-  overflow: hidden;
-  min-height: 0;
-}
-
-.canvas-area {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.canvas-area.ppt-mode {
-  flex: 1;
-  background: #F8FAFC;
-}
-
-/* Resize Handle */
-.resize-handle {
-  width: 4px;
-  cursor: col-resize;
-  background: var(--border-light);
-  flex-shrink: 0;
-  transition: background 0.15s;
-  position: relative;
-}
-
-.resize-handle:hover,
-.resize-handle:active {
-  background: #94bddb;
-}
-
-.resize-handle::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: -3px;
-  right: -3px;
-  bottom: 0;
-}
-
-.ai-panel-wrap {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-/* Nav + Sidebar area */
-.nav-sidebar-area {
-  display: flex;
-  flex-shrink: 0;
-}
-
-/* Sidebar */
-.sidebar-panel {
-  background: var(--bg-panel);
-  border-right: 1px solid #E0E0E0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  flex-shrink: 0;
-}
-
-/* Sidebar resize handle */
-.sidebar-resize-handle {
-  width: 3px;
-  cursor: col-resize;
-  background: transparent;
-  flex-shrink: 0;
-  transition: background 0.15s;
-  position: relative;
-}
-
-.sidebar-resize-handle:hover,
-.sidebar-resize-handle:active {
-  background: #94BDDb;
-}
-
-.sidebar-resize-handle::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: -3px;
-  right: -3px;
-  bottom: 0;
-}
-
-.sidebar-content {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.sidebar-header {
-  padding: 12px 16px;
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 1px;
-  color: #9BA3B5;
-  border-bottom: 1px solid var(--border-light);
-}
-
-.sidebar-empty {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #C4CAD4;
-  font-size: 13px;
-}
-
-.sidebar-ppt {
-  padding: 0 !important;
-  overflow: hidden;
-}
-
-.sidebar-ppt :deep(.ppt-editor) {
-  height: 100%;
-}
-
-.search-input {
-  width: 100%;
-  padding: 8px 12px;
-  background: var(--bg-panel-alt);
-  border: 1px solid var(--border-light);
-  border-radius: 8px;
-  color: var(--text-primary);
-  font-size: 13px;
-  outline: none;
-  transition: border-color 0.15s;
-}
-
-.search-input:focus {
-  border-color: #94bddb;
-}
-
-/* Sidebar transition */
-.sidebar-enter-active {
-  transition: all 0.2s ease;
-}
-.sidebar-leave-active {
-  transition: all 0.15s ease;
-}
-.sidebar-enter-from,
-.sidebar-leave-to {
-  opacity: 0;
-  width: 0;
-  overflow: hidden;
-}
-</style>
