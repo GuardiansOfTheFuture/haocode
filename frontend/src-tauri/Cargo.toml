@@ -1,9 +1,9 @@
 [package]
 name = "app"
-version = "0.1.0"
-description = "A Tauri App"
-authors = ["you"]
-license = ""
+version = "0.2.0"
+description = "HaoCode local workbench"
+authors = ["HaoCode contributors"]
+license = "MIT"
 repository = ""
 edition = "2021"
 rust-version = "1.77.2"

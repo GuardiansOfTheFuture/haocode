@@ -1,21 +1,15 @@
-"""python -m agent entry point - starts FastAPI server."""
+"""Local-only web server entry point."""
 
-import os
-import sys
+import argparse
 
-# Add src to path for direct execution
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import uvicorn
 
 
 def main():
-    import uvicorn
-    uvicorn.run(
-        "agent.server:app",
-        host="127.0.0.1",
-        port=8000,
-        reload=False,
-        log_level="info",
-    )
+    parser = argparse.ArgumentParser(description="HaoCode 本地开发工作台")
+    parser.add_argument("--port", type=int, default=8000, help="监听端口")
+    args = parser.parse_args()
+    uvicorn.run("agent.server:app", host="127.0.0.1", port=args.port, log_level="info")
 
 
 if __name__ == "__main__":

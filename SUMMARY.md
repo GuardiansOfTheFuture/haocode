@@ -1,350 +1,90 @@
-# AI Coding Agent — 项目总结文档
+# HaoCode 开发指南
 
-> 供其他 AI 协作参考，完整记录技术选型、架构设计、实现细节
+[工作台使用说明](README.md) · [前端开发](frontend/README.md) · [GitHub 仓库](https://github.com/GuardiansOfTheFuture/haocode-agent) · [持续集成](https://github.com/GuardiansOfTheFuture/haocode-agent/actions/workflows/ci.yml)
 
----
+HaoCode 的界面和执行进程可以分开运行。Vue 通过 HTTP 创建任务，FastAPI 在后台执行，用 WebSocket 把最新状态推送给当前会话。关闭浏览器标签页只会断开订阅。关闭承载后端的桌面应用会终止正在运行的任务。
 
-## 一、项目概述
+## 先找到要改的模块
 
-一个对标 Claude Code / Cursor 的桌面端 AI 编程助手，支持自然语言交互、代码编辑、文件管理、AI 对话、代码 Diff 对比。
-
-**GitHub**: https://github.com/GuardiansOfTheFuture/haocode-agent.git
-
----
-
-## 二、技术栈
-
-| 层 | 技术 | 说明 |
-|---|---|---|
-| **前端框架** | Vue 3 + TypeScript | 响应式 UI，Composition API |
-| **UI 组件库** | Arco Design Vue | 字节跳动出品，企业级组件 |
-| **代码编辑器** | Monaco Editor | VS Code 同款编辑器 |
-| **CSS 框架** | Tailwind CSS | 原子化 CSS |
-| **构建工具** | Vite | 快速构建 |
-| **后端框架** | FastAPI | 异步 Python Web 框架 |
-| **AI 框架** | LangChain + LangGraph | Agent 编排 + ReAct 循环 |
-| **默认模型** | MiMo-V2.5-Pro | 小米大模型，OpenAI 兼容协议 |
-| **桌面壳** | pywebview | 原生窗口，轻量级 |
-| **数据库** | SQLite（Repository 模式） | 可切换 MySQL |
-| **配置管理** | pydantic-settings | 类型安全，.env 支持 |
-
----
-
-## 三、架构设计
-
-### 3.1 整体架构
-
-```
-┌─────────────────────────────────────────────────────────┐
-│                    Vue 3 前端                            │
-│  NavRail │ FileExplorer │ CodeCanvas │ AIAgentPanel     │
-│                          │                               │
-│                     WebSocket                            │
-├──────────────────────────┼──────────────────────────────┤
-│                    FastAPI 后端                          │
-│  /ws/chat  │ /ws/terminal │ /api/file │ /api/files      │
-│                          │                               │
-│              LangGraph ReAct Agent                       │
-│  agent_node ──▶ tool_node ──▶ agent_node (循环)         │
-│                          │                               │
-│              Tools: read_file, write_file, etc.          │
-└──────────────────────────┴──────────────────────────────┘
+```mermaid
+flowchart TB
+    UI["Vue 工作台 · 浏览器或桌面窗口"]
+    API["FastAPI · 项目与请求校验"]
+    Jobs["Runs · 会话、排队与审批"]
+    Store[("SQLite · 会话与定时任务")]
+    Agent["任务上下文与模式"]
+    UI <-->|HTTP / WebSocket| API
+    API --> Jobs
+    API --> Files["文件读写与 Git"]
+    API <--> Shell["交互式终端"]
+    Jobs <--> Store
+    Jobs --> Agent
+    Agent --> CLI["Codex CLI · App Server"]
+    Agent --> Providers["LangChain · 模型适配器"]
+    Providers --> Tools["文件工具与命令审批"]
 ```
 
-### 3.2 ReAct Agent 循环
+| 需求 | 实现入口 | 对应测试 |
+| --- | --- | --- |
+| 添加会话操作或改变任务状态 | [server.py](src/agent/server.py)、[runs.py](src/agent/runs.py)、[sqlite_repo.py](src/agent/db/sqlite_repo.py) | [test_runs.py](tests/test_runs.py) |
+| 修改 Codex 线程、事件或权限处理 | [codex_runtime.py](src/agent/core/codex_runtime.py) | [test_codex_runtime.py](tests/test_codex_runtime.py) |
+| 接入其他模型或调整上下文 | [llm.py](src/agent/core/llm.py)、[orchestrator.py](src/agent/core/orchestrator.py) | [test_orchestrator.py](tests/test_orchestrator.py) |
+| 添加助手工具 | [registry.py](src/agent/tools/registry.py) | [test_tools.py](tests/test_tools.py) |
+| 修改文件边界、搜索或并发保存 | [file_ops.py](src/agent/file_ops.py)、[workspace.py](src/agent/workspace.py) | [test_file_ops.py](tests/test_file_ops.py)、[test_workspace.py](tests/test_workspace.py) |
+| 调整差异、暂存、提交和工作树 | [git_api.py](src/agent/git_api.py) | [test_git_api.py](tests/test_git_api.py) |
+| 排查终端输入、窗口尺寸或清理 | [terminal.py](src/agent/terminal.py) | [test_terminal.py](tests/test_terminal.py) |
 
-```
-用户输入
-    │
-    ▼
-┌─────────────────────────┐
-│ Phase 1: AI 确认回复     │ ← 流式 token 输出
-└──────────┬──────────────┘
-           │
-           ▼
-┌─────────────────────────┐
-│ Phase 2: 工具执行        │ ← read_file → write_file
-│   tool_start → tool_end │
-└──────────┬──────────────┘
-           │
-           ▼
-┌─────────────────────────┐
-│ Phase 3: AI 收尾总结     │ ← 流式 token 输出
-└──────────┬──────────────┘
-           │
-           ▼
-       生成 Diff 卡片
-```
+## 跟踪一次请求
 
-### 3.3 WebSocket 消息协议
+1. **确定项目。** `POST /api/project/open` 接收本机目录，返回规范化的绝对路径。后续 HTTP 请求用 `X-HaoCode-Root` 传递经 `encodeURIComponent` 编码的路径。后端只接受已打开的目录，没传请求头时使用默认项目。
+2. **发起任务。** `POST /api/run` 返回会话 ID。传入 `?thread=<id>` 可继续已有会话。服务先保存初始记录，再为该轮创建异步任务。
+3. **订阅状态。** `GET /api/threads/{id}` 返回历史、最新轮次和队列。`/ws/chat?root=…&thread=…` 推送轮次快照。客户端用轮次 ID 替换同一条回复，避免重连后文本重复。
+4. **处理审批。** 需要授权时，轮次进入 `waiting`。客户端向 `POST /api/threads/{id}/approve` 提交本次请求 ID 与 `allow`。过期、重复或不匹配的审批不会执行。等待 15 分钟后按拒绝处理。
+5. **结束或继续。** `done` 表示本轮正常结束，会触发下一条排队任务。`error` 和 `stopped` 会清空队列。主动停止使用 `POST /api/threads/{id}/cancel`。
 
-```typescript
-// 服务端 → 客端
-{ type: "token", content: string }           // 流式 token
-{ type: "tool_start", name: string, args: {} } // 工具开始
-{ type: "tool_end", name: string, result: string } // 工具结束
-{ type: "diff", file: string, original: string, modified: string } // 代码变更
-{ type: "error", message: string }            // 错误
-{ type: "done" }                              // 完成
-```
+## 两种执行路径
 
----
+**Codex CLI** 通过标准输入输出连接本机 [App Server](https://developers.openai.com/codex/app-server/)。每轮创建临时线程，并检查返回的沙箱和审批策略。提问、计划和审查请求只读沙箱，执行模式请求工作区写入沙箱。取消任务时先尝试中断当前轮次，再清理子进程。
 
-## 四、目录结构
+**MiMo、OpenAI、Anthropic 和 Ollama** 通过 LangChain 绑定工具。只读模式提供读取、列目录和文本搜索。执行模式额外提供写文件、替换文本和命令执行。写入前会核对审批时看到的原文与目标内容。如果审批期间磁盘文件发生变化，助手需要重新读取。命令通过本机 Shell 运行，默认超时 30 秒，上限 120 秒。
 
-```
-ai-coding-agent/
-├── run.py                     # 启动入口（FastAPI + pywebview）
-├── pyproject.toml             # Python 项目配置
-├── .env                       # API Key（不提交）
-├── .env.example               # 配置模板
-│
-├── src/agent/                 # Python 后端
-│   ├── __init__.py
-│   ├── __main__.py            # python -m agent 入口
-│   ├── server.py              # FastAPI 服务 + WebSocket
-│   ├── core/
-│   │   ├── config.py          # pydantic-settings 配置
-│   │   ├── llm.py             # LangChain ChatModel 工厂
-│   │   ├── graph.py           # LangGraph StateGraph
-│   │   ├── state.py           # AgentState TypedDict
-│   │   ├── agent_engine.py    # ReAct 循环引擎
-│   │   └── task_planner.py    # 任务分解器
-│   ├── tools/
-│   │   ├── __init__.py
-│   │   ├── registry.py        # 工具注册中心
-│   │   └── file_ops.py        # 文件操作工具
-│   └── db/
-│       ├── base.py            # 抽象 Repository
-│       ├── sqlite_repo.py     # SQLite 实现
-│       └── factory.py         # 工厂函数
-│
-├── frontend/                  # Vue 3 前端
-│   ├── package.json
-│   ├── vite.config.ts
-│   ├── index.html
-│   ├── src/
-│   │   ├── main.ts            # 入口
-│   │   ├── App.vue            # 主布局
-│   │   ├── style.css          # 全局样式
-│   │   └── components/
-│   │       ├── NavRail.vue        # 左侧导航轨道
-│   │       ├── FileExplorer.vue   # 文件树
-│   │       ├── CodeCanvas.vue     # Monaco 编辑器
-│   │       ├── AIAgentPanel.vue   # AI 对话面板
-│   │       ├── DiffView.vue       # Diff 代码对比
-│   │       ├── MonacoLoader.ts    # Monaco 加载器
-│   │       └── StatusBar.vue      # 状态栏
-│   └── src-tauri/             # Tauri 配置（可选）
-│
-├── data/
-│   └── image/
-│       ├── user.png           # 用户头像
-│       └── ai.png             # AI 头像
-│
-└── tests/
-    ├── test_config.py
-    └── test_tools.py
-```
+> [!WARNING]
+> 仅在可信本机使用。服务绑定回环地址，并校验 Host 与浏览器来源。它没有多用户认证。工作目录不会限制已批准的 Shell 命令可访问哪些文件。
 
----
+## 数据和上下文
 
-## 五、核心模块详解
+| 内容 | 存放位置或限制 |
+| --- | --- |
+| 项目、会话、轮次和自动化 | 默认写入 `data/agent.db`，可用 `AGENT_SQLITE_PATH` 修改。一个数据库只运行一个后端进程。 |
+| 队列和待审批请求 | 由进程内的 `Runs` 管理。重启时遗留的运行或等待记录会标记为已停止。 |
+| 模型的近期对话 | 从最近 12 轮提取提问和回复，保留末尾至多 40,000 个字符。完整历史可在界面查看。 |
+| 附件 | 每轮最多 10 项，选区或正文合计最多 120,000 个字符。历史记录中的附件只保留路径和行号。 |
+| 审查预览 | 最多检查前 40 个变更文件，预览合计最多 50,000 个字符。跳过二进制和部分常见凭证文件。 |
+| 自动化 | 调度器每 15 秒检查一次到期记录。执行间隔最短 5 分钟，只支持只读任务，不接受附件和技能。 |
 
-### 5.1 后端：FastAPI + LangGraph
+回复和工具输出本身可能包含源码与敏感内容。分享数据库、日志或截图前，请检查实际内容。
 
-**server.py** — FastAPI 服务入口
-- `/ws/chat` — WebSocket AI 对话（流式 token + 工具调用）
-- `/ws/terminal` — WebSocket 终端
-- `/api/files` — 文件列表
-- `/api/file` — 文件读写
-- `/api/task/plan` — 任务规划
+## 本地验证
 
-**agent_engine.py** — ReAct Agent 引擎
-```python
-class AgentEngine:
-    async def run(self, user_input, callback):
-        # Phase 1: 流式 token
-        # Phase 2: 工具调用 (read_file → write_file)
-        # Phase 3: 收尾总结
-        # Diff 生成（仅限被写入的文件）
-```
-
-**graph.py** — LangGraph 状态图
-```python
-graph = StateGraph(AgentState)
-graph.add_node("agent", agent_node)
-graph.add_node("tools", ToolNode(tools))
-graph.add_conditional_edges("agent", should_use_tools, {...})
-```
-
-**file_ops.py** — 文件工具
-- `read_file` — 读取文件（纯净代码，无行号）
-- `write_file` — 写入文件（校验格式，拒绝工具输出格式）
-- `list_directory` — 列出目录
-- `execute_command` — 执行命令
-- `search_files` — 搜索文件
-
-### 5.2 前端：Vue 3 + Arco Design
-
-**App.vue** — 主布局
-```
-┌──────────────────────────────────────────────────────┐
-│  [HaoCode] [File ▾] [Model] [●] [⚙]                │
-├────┬──────────────────────────────┬──────────────────┤
-│ 📁 │     CodeCanvas (Monaco)      │  AIAgentPanel    │
-│    │                              │  (Chat + Diff)   │
-│ 🔍 │                              │                  │
-│    │                              │  [Read|Ref|Fix]  │
-│ 🧠 │                              │  [________][Send]│
-├────┴──────────────────────────────┴──────────────────┤
-│  [● Connected] Terminal ▾ [Ln 1, Col 1] [Ready]     │
-└──────────────────────────────────────────────────────┘
-```
-
-**AIAgentPanel.vue** — AI 对话面板
-- 顶部：Agent 标题 + 状态 + 全屏按钮
-- 中部：可滚动对话区（用户消息 / AI 消息 / 工具卡片 / Diff 卡片）
-- 底部：固定输入框（胶囊按钮 + 输入框 + Send）
-
-**CodeCanvas.vue** — 代码编辑器
-- Monaco Editor（VS Code 同款）
-- 多标签页
-- 自动语法高亮
-
-**FileExplorer.vue** — 文件树
-- 树形展开/折叠（3 级嵌套）
-- 文件类型图标（Python/JS/TS/JSON/HTML/CSS/Vue 等）
-- 右键菜单（New File/Folder、Rename、Delete、Copy Path）
-- 过滤 `__pycache__`、`.git` 等
-
-**DiffView.vue** — Diff 对比
-- 左右双栏对比
-- 红色删除行 / 绿色新增行
-- 行号 + 指示条
-- Apply All / Revert 按钮
-
----
-
-## 六、关键实现细节
-
-### 6.1 流式输出
-
-后端使用 `LangGraph astream_events()` 逐事件推送：
-```python
-async for event in graph.astream_events(input, version="v2"):
-    if event["event"] == "on_chat_model_stream":
-        await callback.on_token(chunk.content)
-    elif event["event"] == "on_tool_start":
-        await callback.on_tool_start(name, args)
-```
-
-前端 WebSocket 实时接收并追加到消息列表：
-```javascript
-ws.onmessage = (e) => {
-    const data = JSON.parse(e.data)
-    if (data.type === 'token') {
-        lastMessage.content += data.content
-    }
-}
-```
-
-### 6.2 工具去重
-
-防止重复工具调用：
-```python
-seen_tool_calls = set()
-call_key = f"{tool_name}:{json.dumps(tool_input, sort_keys=True)}"
-if call_key in seen_tool_calls:
-    continue  # 跳过重复
-```
-
-### 6.3 Diff 生成
-
-仅对被写入的文件生成 Diff：
-```python
-written_files = set()  # 只跟踪 write_file 的文件
-# ...
-if tool_name == "write_file":
-    written_files.add(path)
-# ...
-for path in written_files:  # 只为写入的文件生成 Diff
-    await callback.on_diff(path, original, current)
-```
-
-### 6.4 配置管理
-
-使用 pydantic-settings，支持 .env 文件：
-```python
-class AppConfig(BaseSettings):
-    default_provider: str = "mimo"
-    mimo_api_key: str | None = None
-    mimo_base_url: str = "https://token-plan-cn.xiaomimimo.com/v1"
-    
-    model_config = {"env_file": ".env", "env_prefix": "AGENT_"}
-```
-
-### 6.5 数据库抽象
-
-Repository 模式，支持 SQLite/MySQL 切换：
-```python
-class AbstractRepository(ABC):
-    def create_conversation(self, title): ...
-    def add_message(self, message): ...
-    def get_messages(self, conversation_id): ...
-
-# 工厂
-def create_repository(config) -> AbstractRepository:
-    if config.db_type == "sqlite":
-        return SQLiteRepository(config.sqlite_path)
-```
-
----
-
-## 七、启动方式
+在仓库根目录使用已激活的虚拟环境。依赖和运行环境见[快速启动](README.md#快速启动)。
 
 ```bash
-# 1. 安装依赖
-cd frontend && npm install && npm run build && cd ..
-uv pip install -e .
-
-# 2. 配置 API Key
-cp .env.example .env
-# 编辑 .env 填入 AGENT_MIMO_API_KEY
-
-# 3. 启动
-python run.py  # 原生窗口
-# 或
-python -m agent  # 纯后端 (http://localhost:8000)
+python -m pip install -e ".[dev]"
+python -m ruff check src tests launch.py
+python -m pytest -q
+npm --prefix frontend ci
+npm --prefix frontend run build:check
 ```
 
----
+单元与集成测试使用临时目录、临时 Git 仓库和本机模拟服务。OpenAI 兼容性用例会在回环地址启动模拟的流式接口，无需外部账号。Git 和终端用例会实际创建进程。
 
-## 八、当前进度
+需要验证完整交互时，先安装 Chrome 并构建前端，再运行以下命令。
 
-| 阶段 | 状态 | 内容 |
-|---|---|---|
-| Phase 1 MVP | ✅ 完成 | 项目骨架 + 核心模块 + 基础 UI |
-| Phase 2 UI | ✅ 完成 | Vue 3 + Monaco + 文件树 + 对话面板 + Diff |
-| Phase 3 | ⏳ 待做 | 流式输出稳定性 + 终端集成 |
-| Phase 4 | ⏳ 待做 | 会话持久化 + 任务规划 |
-| Phase 5 | ⏳ 待做 | 设置面板 + PyInstaller 打包 |
+```bash
+python -m pip install -e ".[dev,browser]"
+python tests/browser_smoke.py
+```
 
----
+脚本会验证计划、批准前不落盘、刷新后继续审批、排队、Git 差异、文件附件、会话分叉、自动化和真实终端。截图保存在 `output/`。文档中展示的图片单独存放在 [docs/images](docs/images)。
 
-## 九、已知问题
-
-1. 文件切换时 Monaco 编辑器内容有时不更新（需修复模型切换逻辑）
-2. AI 回复偶尔重复（系统提示词需进一步优化）
-3. 终端 WebSocket 连接偶尔断开（需增加重连机制）
-
----
-
-## 十、后续计划
-
-1. **流式输出优化** — 确保每个 token 实时显示
-2. **终端集成** — xterm.js + WebSocket 终端
-3. **会话持久化** — SQLite 保存对话历史
-4. **任务规划** — LangChain Chain 分解任务步骤
-5. **设置面板** — 模型切换、API Key 管理
-6. **PyInstaller 打包** — 单 exe 发布
+[GitHub Actions](.github/workflows/ci.yml) 在拉取请求和向主分支推送时运行，覆盖 Python 3.11、3.12 的检查与测试，以及 Node.js 22 的前端类型检查和打包。浏览器和原生窗口需要另行验证。

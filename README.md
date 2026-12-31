@@ -1,182 +1,150 @@
-# HaoCode - AI Coding Agent
+# HaoCode
 
-**LangChain + LangGraph 桌面端 AI 编程助手**
+[![CI](https://github.com/GuardiansOfTheFuture/haocode-agent/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/GuardiansOfTheFuture/haocode-agent/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-MIT-25855a)](LICENSE)
 
-[![CI](https://github.com/GuardiansOfTheFuture/haocode-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/GuardiansOfTheFuture/haocode-agent/actions/workflows/ci.yml) [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE) [![Python](https://img.shields.io/badge/Python-3.11+-green.svg)](https://www.python.org/downloads/) [![Vue](https://img.shields.io/badge/Vue-3.x-brightgreen.svg)](https://vuejs.org/)
+HaoCode 是一款在本机运行的中文 AI 编程工作台。打开一个 Git 仓库，选中几行代码向助手提问，让它实施修改，再在会话旁检查差异、运行测试和提交代码。
 
-> 对标 Claude Code / Cursor 的开源桌面端 AI 编程助手，支持自然语言交互、代码编辑、文件管理、AI 对话、代码 Diff 对比。
+[快速启动](#快速启动) · [连接模型](#连接模型) · [图解一次修复](#图解一次修复) · [自动化](#自动化) · [开发指南](SUMMARY.md)
 
----
+![HaoCode 浅色首页，左侧按项目显示会话，中间可选择执行模式、模型和分支](docs/images/workbench.png)
 
-## ✨ 功能特性
+## 快速启动
 
-- **AI 对话** - ReAct Agent + WebSocket 流式输出
-- **代码编辑** - Monaco Editor（VS Code 同款），多标签页
-- **代码 Diff** - 自动生成，支持应用/回滚
-- **文件管理** - 树形视图，右键菜单
-- **终端** - Xterm.js + WebSocket
-- **任务规划** - LLM 驱动的任务分解
-- **多模型支持** - MiMo / OpenAI / Anthropic / Ollama
-- **原生窗口** - pywebview / Tauri
-- **数据库** - SQLite / MySQL（Repository 模式）
-
----
-
-## 🛠️ 技术栈
-
-| 层级 | 技术 | 说明 |
-|---|---|---|
-| **前端框架** | Vue 3 + TypeScript | Composition API + 响应式 UI |
-| **UI 组件库** | Arco Design Vue | 字节跳动出品，企业级组件 |
-| **代码编辑器** | Monaco Editor | VS Code 同款编辑器 |
-| **CSS 框架** | Tailwind CSS | 原子化 CSS |
-| **构建工具** | Vite | 快速开发构建 |
-| **后端框架** | FastAPI | 异步 Python Web 框架 |
-| **AI 框架** | LangChain + LangGraph | Agent 编排 + ReAct 循环 |
-| **默认模型** | MiMo-V2.5-Pro | 小米大模型，OpenAI 兼容协议 |
-| **桌面壳** | pywebview / Tauri | 原生窗口，轻量级 |
-| **数据库** | SQLite / MySQL | Repository 模式抽象 |
-| **配置管理** | pydantic-settings | 类型安全，.env 支持 |
-
----
-
-## 📁 项目结构
-
-```
-haocode-agent/
-├── src/agent/               # Python 后端
-│   ├── core/                # Agent 核心逻辑
-│   ├── db/                  # 数据库层
-│   ├── tools/               # AI 工具注册
-│   ├── server.py            # FastAPI + WebSocket
-│   └── __main__.py          # CLI 入口
-├── frontend/                # Vue 3 前端
-│   ├── src/
-│   │   ├── components/      # UI 组件
-│   │   ├── views/           # 页面视图
-│   │   ├── stores/          # Pinia 状态管理
-│   │   └── services/        # WebSocket 服务
-│   ├── src-tauri/           # Tauri 桌面壳
-│   └── package.json
-├── tests/                   # 测试目录
-├── pyproject.toml           # Python 项目配置
-├── launch.py                # 一键启动脚本
-└── README.md
-```
-
----
-
-## 🚀 快速开始
-
-### 1. 安装后端依赖
+准备好 **Python 3.11+、Node.js 22.12+ 或 24、npm 和 Git**。首次安装先获取源码。
 
 ```bash
+git clone https://github.com/GuardiansOfTheFuture/haocode-agent.git
+cd haocode-agent
+```
+
+### Windows 桌面窗口
+
+在 PowerShell 中运行以下命令。桌面窗口需要 WebView2。
+
+```powershell
 python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e ".[desktop]"
+npm --prefix frontend ci
+npm --prefix frontend run build:check
+.\start-haocode.cmd
+```
+
+以后双击 [start-haocode.cmd](start-haocode.cmd) 即可启动。若想在浏览器中使用，关闭桌面窗口后运行 `.\.venv\Scripts\python.exe -m agent`。
+
+### macOS 或 Linux 浏览器
+
+```bash
+python3 -m venv .venv
 source .venv/bin/activate
-pip install -e .
-```
-
-### 2. 配置环境变量
-
-复制示例文件，再填入你的 API Key（所有变量都带 `AGENT_` 前缀，
-不带前缀的变量不会被读取）：
-
-```bash
-cp .env.example .env
-```
-
-```env
-# 默认使用 MiMo（与代码默认值一致）
-AGENT_DEFAULT_PROVIDER=mimo
-AGENT_DEFAULT_MODEL=mimo-v2.5-pro
-AGENT_MIMO_API_KEY=your_api_key
-
-# 也可以改用 OpenAI / Anthropic / 本地 Ollama，见 .env.example 中的注释
-# AGENT_DEFAULT_PROVIDER=openai
-# AGENT_OPENAI_API_KEY=your_api_key
-```
-
-> 没有配置任何 API Key 时，AI 对话会报错；先确认 `.env` 里
-> 当前 provider 对应的 `AGENT_*_API_KEY` 已填写（Ollama 本地运行不需要 Key）。
-
-### 3. 安装前端依赖
-
-```bash
-cd frontend && npm install
-```
-
-### 4. 启动项目
-
-```bash
-# 方式一：一键启动（推荐）
-python launch.py
-
-# 方式二：分别启动
-# 后端
+python -m pip install -e .
+npm --prefix frontend ci
+npm --prefix frontend run build:check
 python -m agent
-
-# 前端
-cd frontend && npm run dev
 ```
 
-启动后访问 http://localhost:5173
+打开 [http://127.0.0.1:8000](http://127.0.0.1:8000)。如果 8000 端口已占用，在已激活的虚拟环境中运行 `python -m agent --port 8010`，然后访问 [8010 端口](http://127.0.0.1:8010)。
 
----
+**先试试打开项目。** 点击左侧「项目」旁的文件夹图标。桌面版可以选择文件夹，浏览器里填写本机完整路径。打开包含 `.git` 的仓库根目录后，输入框下方会显示分支。即使还没连接模型，也能编辑文件、使用终端和检查 Git 变更。
 
-## 📖 使用说明
+## 连接模型
 
-### AI 对话
+打开左下角「设置」，选择一项服务。模型名称可以直接输入，请填写你的账号或本机实际可用的模型。
 
-在右侧面板输入自然语言指令，AI 会自动分析、执行工具并返回结果。
+| 服务 | 准备工作 |
+| --- | --- |
+| Codex CLI | 在本机安装并登录 Codex CLI，确认 `codex --version` 可用。模型名留空可沿用 CLI 默认值。 |
+| MiMo | 在设置里输入密钥，或配置 `AGENT_MIMO_API_KEY`。自定义地址使用 `AGENT_MIMO_BASE_URL`。 |
+| OpenAI 或兼容接口 | 配置 `AGENT_OPENAI_API_KEY`。使用兼容服务时再指定 `AGENT_OPENAI_BASE_URL`。 |
+| Anthropic | 配置 `AGENT_ANTHROPIC_API_KEY`，选择支持工具调用的模型。 |
+| Ollama | 先启动本地服务，填写已安装且支持工具调用的模型名。默认地址为 `http://localhost:11434`。 |
 
-**示例指令：**
-- "帮我读取 README.md"
-- "在 main.py 中添加一个 hello 函数"
-- "列出 src 目录下的所有文件"
+设置页输入的密钥只在当前后端进程内有效。要长期保存，请把 [.env.example](.env.example) 复制为仓库根目录的 `.env`，设置 `AGENT_DEFAULT_PROVIDER`、`AGENT_DEFAULT_MODEL` 及对应的密钥，重启服务。请勿将 `.env` 提交到 Git。
 
-### 代码 Diff
+> [!IMPORTANT]
+> 工作台运行在本机。发送任务时，所选模型服务会收到任务、相关代码片段、近期对话和工具结果。使用远程服务前，请确认项目允许发送这些内容。模型调用可能产生费用。
 
-AI 修改文件后会自动生成 Diff 卡片，支持：
-- **应用变更** - 将修改写入文件
-- **回滚变更** - 撤销本次修改
+## 图解一次修复
 
----
+以下截图来自一个临时的 Python 示例项目 `notes-cli`。标有「本地示例」的回复由脚本模拟，编辑器、文件审批、测试命令和 Git 差异均来自实际运行的工作台。
 
-## 🧩 支持的 AI 工具
+### 1. 选中代码，定位原因
 
-| 工具 | 功能 |
-|---|---|
-| `read_file` | 读取文件内容，支持行号范围 |
-| `write_file` | 写入文件，自动创建目录 |
-| `replace_in_file` | 精确替换文件中的文本 |
-| `search_files` | 使用 grep 搜索文件内容 |
-| `list_directory` | 列出目录结构 |
-| `execute_command` | 执行 Shell 命令 |
+输入标签 `work, idea, work`，去重后得到的却是 `idea, work`。在右上角打开「文件」，选中 `tags.py` 第 6 至 9 行，点击「附加 L6–9」。切到「提问」模式，发送问题。
 
----
+> 为什么标签会自动排序？
 
-## 🔧 开发指南
+![会话附加了 tags.py 第 6 至 9 行，右侧编辑器高亮了排序和去重代码](docs/images/editor.png)
 
-### 运行测试
+输入框也支持用 `@` 查找文件。想先看看方案，可以单独输入 `/plan` 并按 Enter 切换模式，然后描述需求。
 
-```bash
-pip install -e ".[dev]"
-pytest
-```
+| 模式 | 适合的任务 | 会修改项目吗 |
+| --- | --- | --- |
+| 提问 `/ask` | 解释代码，追踪函数调用 | 只读 |
+| 计划 `/plan` | 拆分实现步骤，列出风险和验收条件 | 只读，点击「执行计划」后进入执行模式 |
+| 审查 `/review` | 检查暂存区和工作区的变更，查找回归 | 只读 |
+| 执行 `/agent` | 修改文件、运行命令和测试 | 可写，权限取决于引擎 |
 
-### 代码检查
+### 2. 检查修改，再允许执行
 
-```bash
-ruff check src/
-ruff format src/
-```
+选择「执行」，把原先的问题改写成能验证的要求。
 
-### 添加新工具
+> 标签去重时保留首次出现的顺序。输入 `work, idea, work` 应得到 `work, idea`。保留过滤空标签的行为，并运行现有测试。
 
-在 `src/agent/tools/` 下创建新工具文件，参考现有工具实现。
+下图中，删除行使用 `sorted` 排序，新增行改用 `dict.fromkeys` 保留第一次出现的位置。检查文件名和增删行后，选择「允许一次」或「拒绝」。
 
----
+<img src="docs/images/approval.png" width="720" alt="写入审批卡片预览标签去重算法的一行改动，底部提供允许一次和拒绝两个操作">
 
-## 📄 License
+- **Codex CLI** 在执行模式下可直接在工作区沙箱内编辑代码和运行命令。需要额外授权时，会话会显示请求。请核对命令、工作目录和权限范围。
+- **其他模型** 通过 HaoCode 工具逐次申请编辑和命令权限。批准的命令使用当前系统用户的权限，可能访问项目目录以外的资源。
+- **手动终端** 直接运行你输入的命令。停止助手任务不会撤销已经写入的文件。
 
-MIT License - 详见 [LICENSE](LICENSE) 文件
+### 3. 查看测试结果，提交选定文件
+
+点开「已调用工具」核对命令输出。再打开右上角「变更」，展开文件看差异。点击文件旁的 **＋** 暂存，或用 **−** 取消暂存。填写提交说明后，按钮会显示将提交的文件数量。
+
+![深色工作台左侧显示两项测试通过，右侧 Git 面板用红绿两行标出了 tags.py 的修改并准备提交](docs/images/git-review.png)
+
+这一步创建的是**本地提交**。推送到远端或发起拉取请求，可使用内置终端或已有的 Git 工具。
+
+## 同时处理多个任务
+
+- **继续当前任务**　运行中按 Enter 可以排队追加请求，最多 5 条。当前轮次成功后按顺序发送。停止、失败或退出服务会清空队列。
+- **尝试另一种方案**　在已完成的回复下点击「从这里分叉会话」。新会话保留该点之前的对话，仍然使用同一个项目目录。
+- **隔离代码修改**　要同时开发两个功能，打开「变更」里的分支菜单，输入新分支名并选择「新建工作树」。工作树从当前提交创建在仓库同级目录，原目录的未提交改动留在原处。
+- **复用项目规范**　将可信的说明写在 `.agents/skills/<名称>/SKILL.md` 或 `.codex/skills/<名称>/SKILL.md`，从「技能」面板选中后附加到本轮任务。
+
+## 自动化
+
+在「自动化」中点击「新建自动化」，填写名称、任务说明、模式和分钟间隔。比如设为 `1440` 分钟，第一次会在创建约 24 小时后执行。想先检查效果，可以点「立即运行」。
+
+<img src="docs/images/automation.png" width="420" alt="创建每日代码审查任务，模式选择审查，运行间隔设为 1440 分钟">
+
+自动化支持提问、计划和审查，每次产生一条独立会话。最短间隔为 5 分钟，**本地后端需要保持运行**。服务重启后，到期任务会补跑一次。同一自动化的上一轮尚未结束时不会重复启动。
+
+## 常见问题
+
+<details>
+<summary>为什么能打开工作台，却无法发起 AI 任务？</summary>
+
+打开「设置」核对服务、模型名和密钥。检测到 Codex CLI 只说明程序可执行，还要确认本机已登录、模型可用且沙箱配置符合当前模式。使用 Ollama 时请先启动本机服务。
+
+</details>
+
+<details>
+<summary>文件被其他程序修改后，怎么保留我的编辑？</summary>
+
+点击编辑器工具栏的「对比磁盘版本」，核对磁盘内容与当前缓冲区。完成合并后选择「保存合并结果」。编辑器支持最大 2 MiB 的 UTF-8 文本。关闭窗口前请保存修改。
+
+</details>
+
+<details>
+<summary>会话保存在哪里？刷新后还能继续吗？</summary>
+
+默认保存在 `data/agent.db`。刷新页面会重新连接仍在运行的任务。重启后端会中断活动任务，已保存的记录仍可查看。请勿让多个后端同时使用同一个数据库，也不要把本机服务暴露到公网。
+
+</details>
+
+## 开发与贡献
+
+[架构与测试](SUMMARY.md) · [前端开发与快捷键](frontend/README.md) · [问题反馈](https://github.com/GuardiansOfTheFuture/haocode-agent/issues) · [MIT 许可证](LICENSE)

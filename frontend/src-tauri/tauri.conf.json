@@ -1,25 +1,25 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "AI Coding Agent",
-  "version": "0.1.0",
+  "productName": "HaoCode",
+  "version": "0.2.0",
   "identifier": "com.aicoding.agent",
   "build": {
     "frontendDist": "../dist",
-    "devUrl": "http://localhost:5173",
-    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://127.0.0.1:8000",
     "beforeBuildCommand": "npm run build"
   },
   "app": {
     "windows": [
       {
-        "title": "AI Coding Agent",
+        "title": "HaoCode",
         "width": 1400,
         "height": 900,
         "minWidth": 1000,
         "minHeight": 700,
         "resizable": true,
         "fullscreen": false,
-        "center": true
+        "center": true,
+        "url": "http://127.0.0.1:8000"
       }
     ],
     "security": {
